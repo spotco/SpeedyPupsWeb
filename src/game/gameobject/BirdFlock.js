@@ -96,7 +96,7 @@ export class BirdFlock extends GameObject {
             this.birds[i].update();
         }
 
-        if (this.activated) {
+        if (this.activated || !player) {
             return;
         }
         if (Common.hitrect_touch(this.get_hit_rect(), player.get_hit_rect())) {
