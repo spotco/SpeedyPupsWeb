@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Speedy Pups</title>
+  <link rel="icon" type="image/png" href="assets/img/load_icon.png" />
+  <style>
+    @font-face {
+      font-family: 'Carton Six';
+      src: url('assets/fonts/Carton_Six.ttf') format('truetype');
+      font-weight: normal;
+      font-style: normal;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d0d12;
+      font-family: 'Carton Six', sans-serif;
+    }
+
+    #game-container {
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #game-canvas {
+      display: block;
+      background: #000;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      image-rendering: auto;
+      box-shadow: 0 8px 36px rgba(0, 0, 0, 0.75);
+    }
+
+    #controls-hint {
+      position: fixed;
+      bottom: 8px;
+      left: 12px;
+      z-index: 50;
+      color: #666;
+      font-size: 11px;
+      font-family: monospace;
+      pointer-events: none;
+      text-shadow: 0 1px 2px #000;
+    }
+
+    #source-link {
+      position: fixed;
+      bottom: 8px;
+      right: 12px;
+      z-index: 50;
+    }
+
+    #source-link a {
+      color: #666;
+      font-size: 11px;
+      font-family: monospace;
+      text-decoration: none;
+    }
+
+    #source-link a:hover {
+      color: #aaa;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="game-canvas" width="960" height="640" tabindex="0"></canvas>
+  </div>
+
+  <div id="controls-hint">
+    Click/Space/Up: Jump &amp; Hover &nbsp;|&nbsp; Swipe/Right/Shift: Dash &nbsp;|&nbsp; E: Item &nbsp;|&nbsp; P/Esc: Pause
+  </div>
+
+  <div id="source-link">
+    <a href="https://github.com/spotco/SpeedyPups_Release" target="_blank" rel="noopener">
+      original source
+    </a>
+  </div>
+
+  <script type="module" src="src/Main.js"></script>
+</body>
+</html>
