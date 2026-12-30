@@ -8,7 +8,6 @@ import {
     TEX_DOG_RUN_6,
     TEX_DOG_RUN_7
 } from '../util/Resource.js';
-import { Item_NOITEM } from './GameItemCommon.js';
 
 const STO_CURRENT_BONES = 'current_bones';
 const STO_CURRENT_COINS = 'current_coins';
@@ -27,7 +26,7 @@ const VALID_CHARACTERS = [
     TEX_DOG_RUN_7
 ];
 
-let _currentItem = Item_NOITEM;
+let _currentItem = 0; // Item_NOITEM
 
 export class UserInventory {
     static get VALID_CHARACTERS() {

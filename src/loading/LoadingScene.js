@@ -15,6 +15,7 @@ import { FileCache } from '../util/FileCache.js';
 import { AudioManager } from '../util/AudioManager.js';
 import { Resource, TEX_SPOTCOS_LOGO_SS } from '../util/Resource.js';
 import { GameItemCommon } from '../user/GameItemCommon.js';
+import { MapLoader } from '../game/map/MapLoader.js';
 
 const LOADING_ICON = 'load_icon.png';
 const LOADING_IMG = 'loadinganim.png';
@@ -185,6 +186,7 @@ export class LoadingScene extends CCScene {
       Promise.resolve().then(() => CCLabelBMFont.preloadFonts()).catch((e) => console.warn('BMFont preload:', e)),
       Promise.resolve().then(() => FileCache.precache_files()).catch((e) => console.warn('Plist preload:', e)),
       Promise.resolve().then(() => Resource.load_all()).catch((e) => console.warn('Resource preload:', e)),
+      Promise.resolve().then(() => MapLoader.precache_all_maps()).catch((e) => console.warn('Map preload:', e)),
       Promise.resolve().then(() => AudioManager.begin_load()).catch((e) => console.warn('Audio preload:', e)),
       fontsReady,
     ]).then(() => {

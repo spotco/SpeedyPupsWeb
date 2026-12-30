@@ -1,6 +1,5 @@
 import { Common } from '../../util/Common.js';
 import { VecLib } from '../../util/Vec3D.js';
-import { Player } from '../player/Player.js';
 import { GameControlImplementation } from '../core/GameControlImplementation.js';
 import {
     PlayerEffectParams,
@@ -30,7 +29,7 @@ export class DashEffect extends PlayerEffectParams {
 
     static dash_effect_length() {
         const dtScale = Common.get_dt_Scale();
-        if (Player.current_character_has_power(CharacterPower_LONGDASH)) {
+        if (PlayerEffectParams.currentCharacterHasPower(CharacterPower_LONGDASH)) {
             return Math.trunc(45 * (1 / dtScale));
         } else {
             return Math.trunc(30 * (1 / dtScale));

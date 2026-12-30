@@ -1060,3 +1060,5 @@ export class Player extends CSF_CCSprite {
         this.removeAllChildrenWithCleanup(true);
     }
 }
+
+PlayerEffectParams.setPowerChecker((power) => Player.current_character_has_power(power));

@@ -1,4 +1,4 @@
-import { Player } from '../player/Player.js';
+let _powerChecker = () => false;
 
 export const player_anim_mode_RUN_SLOW = 2;
 export const player_anim_mode_RUN_MED = 3;
@@ -49,6 +49,16 @@ export const CharacterPower = {
 };
 
 export class PlayerEffectParams {
+    static setPowerChecker(fn) {
+        if (typeof fn === 'function') {
+            _powerChecker = fn;
+        }
+    }
+
+    static currentCharacterHasPower(power) {
+        return _powerChecker(power);
+    }
+
     constructor() {
         this.cur_gravity = -0.5;
         this.time_left = 0;
@@ -78,12 +88,12 @@ export class PlayerEffectParams {
     }
 
     add_airjump_count() {
-        if (Player.current_character_has_power(CharacterPower_TRIPLEJUMP)) {
+        if (PlayerEffectParams.currentCharacterHasPower(CharacterPower_TRIPLEJUMP)) {
             this.cur_airjump_count = 3;
         } else {
             this.cur_airjump_count = 2;
         }
-        if (Player.current_character_has_power(CharacterPower_DOUBLEDASH)) {
+        if (PlayerEffectParams.currentCharacterHasPower(CharacterPower_DOUBLEDASH)) {
             this.cur_dash_count = 2;
         } else {
             this.cur_dash_count = 1;
