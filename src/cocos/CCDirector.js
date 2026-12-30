@@ -296,12 +296,30 @@ export class CCDirector {
 
   // --- Input plumbing ---
   _clientToLogical(clientX, clientY) {
+    const rot =
+      this.renderer && typeof this.renderer.getStageRotation === 'function'
+        ? this.renderer.getStageRotation()
+        : 0;
     const rect = this.renderer.canvas.getBoundingClientRect();
-    const nx = rect.width > 0 ? (clientX - rect.left) / rect.width : 0;
-    const ny = rect.height > 0 ? (clientY - rect.top) / rect.height : 0;
+    const rx = rect.width > 0 ? (clientX - rect.left) / rect.width : 0;
+    const ry = rect.height > 0 ? (clientY - rect.top) / rect.height : 0;
+    let u;
+    let v;
+    if (rot === 90) {
+      // CSS rotate(+90deg) CW: local +X -> screen +Y, local +Y -> screen -X
+      u = ry;
+      v = 1 - rx;
+    } else if (rot === -90) {
+      // CSS rotate(-90deg) CCW: local +X -> screen -Y, local +Y -> screen +X
+      u = 1 - ry;
+      v = rx;
+    } else {
+      u = rx;
+      v = ry;
+    }
     return {
-      x: nx * SCREEN_WIDTH,
-      y: (1 - ny) * SCREEN_HEIGHT, // bottom-left Y-up
+      x: u * SCREEN_WIDTH,
+      y: (1 - v) * SCREEN_HEIGHT, // bottom-left Y-up
     };
   }
 

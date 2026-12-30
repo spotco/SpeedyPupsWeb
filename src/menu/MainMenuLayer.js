@@ -104,6 +104,7 @@ export class MainMenuLayer extends CCLayer {
         this.add_pages();
         for (let i = 0; i < this.menu_pages.length; i++) {
             const c = this.menu_pages[i];
+            c.visible = false;
             c.setVisible(i === this.cur_page);
             this.addChild(c);
         }

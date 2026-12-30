@@ -396,6 +396,53 @@ export class NMenuPlayPage extends NMenuPage {
         this.first_time_popup.setVisible(false);
         this.shop_popup.setVisible(false);
         this.map_popup.setVisible(false);
+
+        this.refresh_play_page_displays(true);
+    }
+
+    refresh_play_page_displays(refreshPopups = true) {
+        const loc = FreeRunStartAtManager.get_starting_loc();
+        if (this.startworld_disp) {
+            this.startworld_disp.set_string(FreeRunStartAtManager.name_for_loc(loc));
+        }
+        if (this.startworld_disp_icon) {
+            const tr = FreeRunStartAtManager.get_icon_for_loc(loc);
+            this.startworld_disp_icon.set_texture(tr.tex);
+            this.startworld_disp_icon.set_texturerect(tr.rect);
+        }
+
+        if (refreshPopups) {
+            if (this.first_time_popup) this.first_time_popup.setVisible(false);
+            if (this.shop_popup) this.shop_popup.setVisible(false);
+            if (this.map_popup) this.map_popup.setVisible(false);
+
+            if (loc === FreeRunStartAt_TUTORIAL) {
+                if (this.first_time_popup) this.first_time_popup.setVisible(true);
+            } else {
+                if (
+                    DataStore.get_int_for_key(FTUE_HAS_PRESSED_MAP) < 1 &&
+                    FreeRunStartAtManager.get_can_start_at(FreeRunStartAt_WORLD1)
+                ) {
+                    if (this.map_popup) this.map_popup.setVisible(true);
+                }
+                if (
+                    DataStore.get_int_for_key(FTUE_HAS_PRESSED_SHOP) < 1 &&
+                    UserInventory.get_current_coins() > 0
+                ) {
+                    if (this.shop_popup) this.shop_popup.setVisible(true);
+                }
+            }
+        }
+
+        const chalStr = `${ChallengeRecord.get_highest_available_challenge()}/${ChallengeRecord.get_num_challenges()}`;
+        for (let i = 0; i < this.challenges_completed_disps.length; i++) {
+            this.challenges_completed_disps[i].setString(chalStr);
+        }
+
+        for (let i = 0; i < this.highscore_val_labels.length; i++) {
+            const [wnum, valLbl] = this.highscore_val_labels[i];
+            valLbl.setString(`${ScoreManager.get_world_highscore(wnum)}`);
+        }
     }
 
     challengescompleteddisp_pane_add(challengescompleteddisp) {
@@ -532,42 +579,7 @@ export class NMenuPlayPage extends NMenuPage {
 
     setVisible(visible) {
         if (visible && !this.visible) {
-            const loc = FreeRunStartAtManager.get_starting_loc();
-            this.startworld_disp.set_string(FreeRunStartAtManager.name_for_loc(loc));
-            const tr = FreeRunStartAtManager.get_icon_for_loc(loc);
-            this.startworld_disp_icon.set_texture(tr.tex);
-            this.startworld_disp_icon.set_texturerect(tr.rect);
-
-            this.first_time_popup.setVisible(false);
-            this.shop_popup.setVisible(false);
-            this.map_popup.setVisible(false);
-
-            if (loc === FreeRunStartAt_TUTORIAL) {
-                this.first_time_popup.setVisible(true);
-            } else {
-                if (
-                    DataStore.get_int_for_key(FTUE_HAS_PRESSED_MAP) < 1 &&
-                    FreeRunStartAtManager.get_can_start_at(FreeRunStartAt_WORLD1)
-                ) {
-                    this.map_popup.setVisible(true);
-                }
-                if (
-                    DataStore.get_int_for_key(FTUE_HAS_PRESSED_SHOP) < 1 &&
-                    UserInventory.get_current_coins() > 0
-                ) {
-                    this.shop_popup.setVisible(true);
-                }
-            }
-
-            const chalStr = `${ChallengeRecord.get_highest_available_challenge()}/${ChallengeRecord.get_num_challenges()}`;
-            for (let i = 0; i < this.challenges_completed_disps.length; i++) {
-                this.challenges_completed_disps[i].setString(chalStr);
-            }
-
-            for (let i = 0; i < this.highscore_val_labels.length; i++) {
-                const [wnum, valLbl] = this.highscore_val_labels[i];
-                valLbl.setString(`${ScoreManager.get_world_highscore(wnum)}`);
-            }
+            this.refresh_play_page_displays(true);
         }
         super.setVisible(visible);
     }
@@ -586,6 +598,7 @@ export class NMenuPlayPage extends NMenuPage {
             this.kill = true;
         } else if (e.type === GEVentType_MENU_CLOSE_INVENTORY) {
             this.kill = false;
+            this.refresh_play_page_displays(true);
         } else if (e.type === GEventType_SELECTED_CHALLENGELEVEL) {
             this.play_mode_type = GEvent.cons_type(GEventType_MENU_PLAY_CHALLENGELEVEL_MODE).add_i1(
                 e.i1,
@@ -686,6 +699,7 @@ export class NMenuPlayPage extends NMenuPage {
     run_button_pressed() {
         AudioManager.playsfx(SFX_MENU_UP);
         this.cur_mode = PlayPageMode_MODE_CHOOSE;
+        this.refresh_play_page_displays(false);
         this.shop_popup.setVisible(false);
     }
 

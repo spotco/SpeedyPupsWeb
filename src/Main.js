@@ -1,6 +1,7 @@
 import { CCDirector, CCTextureCache, ccp } from './cocos/index.js';
 import { DataStore } from './util/DataStore.js';
 import { AudioManager } from './util/AudioManager.js';
+import { OrientationController } from './util/OrientationController.js';
 import {
     GEventDispatcher,
     GEvent,
@@ -99,11 +100,23 @@ const GAME_DEBUG = {
         const cape = _findActiveLayer(scene, CapeGameEngineLayer);
 
         let menuPlayMode = null;
+        let challengeCompletedDispText = null;
+        let startWorldDispText = null;
         if (menu && Array.isArray(menu.menu_pages)) {
             for (let i = 0; i < menu.menu_pages.length; i++) {
                 const p = menu.menu_pages[i];
                 if (p instanceof NMenuPlayPage) {
                     menuPlayMode = p.cur_mode;
+                    if (p.challenges_completed_disps && p.challenges_completed_disps.length > 0) {
+                        challengeCompletedDispText = p.challenges_completed_disps[0].string;
+                    }
+                    if (
+                        p.startworld_disp &&
+                        p.startworld_disp.labels &&
+                        p.startworld_disp.labels.length > 0
+                    ) {
+                        startWorldDispText = p.startworld_disp.labels[0].string;
+                    }
                     break;
                 }
             }
@@ -149,6 +162,10 @@ const GAME_DEBUG = {
                 g && g.get_challenge()
                     ? ChallengeRecord.get_number_for_challenge(g.get_challenge())
                     : -1,
+            challengesCompleted: ChallengeRecord.get_highest_available_challenge(),
+            challengesTotal: ChallengeRecord.get_num_challenges(),
+            challengeCompletedDispText,
+            startWorldDispText,
             lives: g ? g.get_lives() : null,
             bones: g ? g.get_num_bones() : null,
             totalBones: UserInventory.get_current_bones(),
@@ -407,6 +424,21 @@ const GAME_DEBUG = {
         return AudioManager.getDebugAudioState();
     },
 
+    getOrientationState() {
+        return OrientationController.getState();
+    },
+
+    setOrientationMode(mode) {
+        return OrientationController.setMode(mode);
+    },
+
+    logicalToClient(glX, glY) {
+        const canvas = CCDirector.sharedDirector().renderer
+            ? CCDirector.sharedDirector().renderer.canvas
+            : null;
+        return OrientationController.logicalToClient(glX, glY, canvas);
+    },
+
     AudioManager,
 };
 
@@ -419,6 +451,7 @@ function _boot() {
 
     window.__GAME_DEBUG__ = GAME_DEBUG;
     CCDirector.sharedDirector().init(canvas);
+    OrientationController.init(CCDirector.sharedDirector().renderer);
     GameMain.main();
 }
 

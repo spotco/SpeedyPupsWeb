@@ -324,6 +324,9 @@ export class GLRenderer {
     // Stats
     this.drawCalls = 0;
 
+    // Stage rotation (0, 90, -90) for mobile force-orientation
+    this.stageRotationDeg = 0;
+
     GLRenderer.current = this;
     this._setupResize();
   }
@@ -400,20 +403,48 @@ export class GLRenderer {
     gl.uniform1i(this.uTex, 0);
   }
 
+  setStageRotation(deg) {
+    this.stageRotationDeg = deg === 90 ? 90 : deg === -90 ? -90 : 0;
+    this.resize();
+  }
+
+  getStageRotation() {
+    return this.stageRotationDeg;
+  }
+
+  resize() {
+    if (this._onResize) {
+      this._onResize();
+    }
+  }
+
   _setupResize() {
     const resize = () => {
       const container = this.canvas.parentElement || document.body;
       const cw = container.clientWidth || window.innerWidth;
       const ch = container.clientHeight || window.innerHeight;
       const targetAspect = this.logicalWidth / this.logicalHeight; // 1.5 (3:2)
-      let w = cw;
-      let h = cw / targetAspect;
-      if (h > ch) {
-        h = ch;
-        w = ch * targetAspect;
+      if (Math.abs(this.stageRotationDeg) === 90) {
+        let w = ch;
+        let h = w / targetAspect;
+        if (h > cw) {
+          h = cw;
+          w = h * targetAspect;
+        }
+        this.canvas.style.width = `${Math.floor(w)}px`;
+        this.canvas.style.height = `${Math.floor(h)}px`;
+        this.canvas.style.transform = `translate(-50%, -50%) rotate(${this.stageRotationDeg}deg)`;
+      } else {
+        let w = cw;
+        let h = w / targetAspect;
+        if (h > ch) {
+          h = ch;
+          w = h * targetAspect;
+        }
+        this.canvas.style.width = `${Math.floor(w)}px`;
+        this.canvas.style.height = `${Math.floor(h)}px`;
+        this.canvas.style.transform = 'translate(-50%, -50%)';
       }
-      this.canvas.style.width = `${Math.floor(w)}px`;
-      this.canvas.style.height = `${Math.floor(h)}px`;
     };
     this._onResize = resize;
     window.addEventListener('resize', resize);
