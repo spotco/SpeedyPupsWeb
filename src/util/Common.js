@@ -412,7 +412,7 @@ export class Common {
         const animFrames = [];
         for (let i = 0; i < a.length; i++) {
             const k = a[i];
-            const rect = FileCache.get_cgrect_from_plist(tex_key, k);
+            const rect = k ? FileCache.get_cgrect_from_plist(tex_key, k) : CGRectMake(0, 0, 0, 0);
             animFrames.push(CCSpriteFrame.frameWithTexture(texture, rect));
         }
         return Common.make_anim_frames(animFrames, speed);
@@ -423,7 +423,7 @@ export class Common {
         const animFrames = [];
         for (let i = 0; i < a.length; i++) {
             const k = a[i];
-            const rect = FileCache.get_cgrect_from_plist(tex_key, k);
+            const rect = k ? FileCache.get_cgrect_from_plist(tex_key, k) : CGRectMake(0, 0, 0, 0);
             animFrames.push(CCSpriteFrame.frameWithTexture(texture, rect));
         }
         const animation = CCAnimation.animationWithFrames(animFrames, speed);

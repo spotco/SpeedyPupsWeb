@@ -281,7 +281,21 @@ export class FileCache {
         return _files.has(_normalizeKey(file));
     }
 
+    static has_frame(file, idname) {
+        if (!idname) return false;
+        const sto = _files.get(_normalizeKey(file));
+        return Boolean(sto && sto.has(idname));
+    }
+
     static get_frame_info(file, idname) {
+        if (!idname) {
+            return {
+                rect: CGRectMake(CGRectZero.origin.x, CGRectZero.origin.y, CGRectZero.size.width, CGRectZero.size.height),
+                rotated: false,
+                offset: ccp(CGPointZero.x, CGPointZero.y),
+                originalSize: CGSizeMake(0, 0)
+            };
+        }
         const key = _normalizeKey(file);
         const sto = _files.get(key);
         if (!sto) {
@@ -322,6 +336,9 @@ export class FileCache {
     }
 
     static get_cgrect_from_plist(file, idname) {
+        if (!idname) {
+            return CGRectMake(0, 0, 0, 0);
+        }
         const key = _normalizeKey(file);
         const sto = _files.get(key);
         if (!sto) {

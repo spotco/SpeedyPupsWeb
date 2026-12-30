@@ -129,16 +129,19 @@ export class CCMenuItemSprite extends CCMenuItem {
     let target = null;
     let sel = null;
 
-    if (typeof arg3 === 'function') {
-      // (normal, selected, block)
-      target = arg3;
-    } else if (arg3 instanceof CCNode) {
-      // (normal, selected, disabled, target/block, sel?)
+    if (arg5 !== undefined && arg5 !== null) {
+      // 5 args: (normal, selected, disabledSprite, target, selector)
       disabledSprite = arg3;
       target = arg4;
       sel = arg5;
+    } else if (typeof arg3 === 'function') {
+      // 3 args: (normal, selected, block)
+      target = arg3;
+    } else if (arg3 instanceof CCNode && (arg4 === undefined || arg4 === null)) {
+      // 3 args: (normal, selected, disabledSprite)
+      disabledSprite = arg3;
     } else {
-      // (normal, selected, target, sel)
+      // 4 args: (normal, selected, target, selector) — target may be a CCNode
       target = arg3;
       sel = arg4;
     }
@@ -253,7 +256,9 @@ export class CCMenuItemImage extends CCMenuItemSprite {
       target = disabledFileOrTarget;
       selector = targetOrSel;
     }
-    return this._createFromSprites(normalSpr, selectedSpr, disabledSpr, target, selector);
+    const item = new this(target, selector);
+    item.initWithNormalSprite(normalSpr, selectedSpr, disabledSpr);
+    return item;
   }
 
   static itemFromNormalImage(normalFile, selectedFile = null, disabledFileOrTarget = null, targetOrSel = null, sel = null) {

@@ -1,4 +1,4 @@
-import { CCSprite, ccp } from '../../cocos/index.js';
+import { CCSprite, ccp, CGRectZero } from '../../cocos/index.js';
 import { Common } from '../../util/Common.js';
 import { VecLib } from '../../util/Vec3D.js';
 import { ObjectPool } from '../../util/ObjectPool.js';
@@ -79,7 +79,11 @@ export class GroundDetail extends GameObject {
 
     repool() {
         if (this.constructor === GroundDetail) {
-            this.setTexture(Resource.get_tex(TEX_BLANK));
+            this.setTextureRect(CGRectZero);
+            if (this.img) {
+                this.img.setTexture(Resource.get_tex(TEX_BLANK));
+                this.img.setTextureRect(CGRectZero);
+            }
             ObjectPool.repool(this, GroundDetail);
         }
     }
@@ -90,18 +94,13 @@ export class GroundDetail extends GameObject {
         d.setPosition(ccp(posx, posy));
 
         const curWorld = g && g.world_mode ? g.world_mode.cur_world : 1;
-        let texrect;
-        if (curWorld === WorldNum_3) {
-            texrect = FileCache.get_cgrect_from_plist(
-                TEX_BG3_GROUND_DETAIL_SS,
-                GroundDetail.id_to_key(type)
-            );
-        } else {
-            texrect = FileCache.get_cgrect_from_plist(
-                TEX_GROUND_DETAILS,
-                GroundDetail.id_to_key(type)
-            );
-        }
+        const frameKey = GroundDetail.id_to_key(type);
+        const plistKey =
+            curWorld === WorldNum_3 ? TEX_BG3_GROUND_DETAIL_SS : TEX_GROUND_DETAILS;
+        const texrect =
+            frameKey && FileCache.has_frame(plistKey, frameKey)
+                ? FileCache.get_cgrect_from_plist(plistKey, frameKey)
+                : CGRectZero;
 
         let tex;
         if (curWorld === WorldNum_2) {

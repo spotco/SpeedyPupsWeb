@@ -139,23 +139,11 @@ export class CCSprite extends CCNode {
   setTexture(tex) {
     this._texture = tex || null;
     this._uvDirty = true;
-    if (tex && !this._hasExplicitRect) {
-      if (tex.loaded) {
-        const sz = tex.contentSize;
-        this.setTextureRect(CGRectMake(0, 0, sz.width, sz.height), false);
-      } else {
-        tex.onLoad((loadedTex) => {
-          if (this._texture === loadedTex && !this._hasExplicitRect) {
-            const sz = loadedTex.contentSize;
-            this.setTextureRect(CGRectMake(0, 0, sz.width, sz.height), false);
-          } else if (this._texture === loadedTex) {
-            this._uvDirty = true;
-          }
-        });
-      }
-    } else if (tex && !tex.loaded) {
+    if (tex && !tex.loaded) {
       tex.onLoad(() => {
-        this._uvDirty = true;
+        if (this._texture === tex) {
+          this._uvDirty = true;
+        }
       });
     }
   }

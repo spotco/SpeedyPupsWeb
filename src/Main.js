@@ -1,4 +1,4 @@
-import { CCDirector, CCTextureCache } from './cocos/index.js';
+import { CCDirector, CCTextureCache, ccp } from './cocos/index.js';
 import { DataStore } from './util/DataStore.js';
 import { AudioManager } from './util/AudioManager.js';
 import {
@@ -10,9 +10,8 @@ import {
     GEventType_MENU_INVENTORY,
     GEVentType_MENU_CLOSE_INVENTORY,
     GEventType_ASK_CONTINUE,
-    GEventType_BOSS1_ACTIVATE,
-    GEventType_BOSS2_ACTIVATE,
-    GEventType_BOSS3_ACTIVATE,
+    GEventType_ENTER_LABAREA,
+    GEventType_MENU_SCROLLBGUP_PCT,
 } from './util/GEventDispatcher.js';
 import { FileCache } from './util/FileCache.js';
 import { UserInventory } from './user/UserInventory.js';
@@ -36,9 +35,19 @@ import { NMenuPlayPage } from './menu/nmenu_pages/NMenuPlayPage.js';
 import { ChallengeRecord } from './game/challenge/Challenge.js';
 import { Player } from './game/player/Player.js';
 import { MapLoader } from './game/map/MapLoader.js';
+import { AutoLevel } from './game/map/AutoLevel.js';
+import {
+    AutoLevelStateMode_BOSS1_ENTER,
+    AutoLevelStateMode_BOSS2_ENTER,
+    AutoLevelStateMode_BOSS3_ENTER,
+} from './game/map/AutoLevelState.js';
+import { CopterRobotLoader } from './game/gameobject/CopterRobotLoader.js';
+import { SubBossLoader } from './game/gameobject/SubBossLoader.js';
+import { RobotBossLoader } from './game/gameobject/RobotBossLoader.js';
 import {
     GameEngineLayer,
     GameEngineLayerMode_GAMEEND,
+    GameEngineLayerMode_GAMEPLAY,
     tGLAYER,
 } from './game/core/GameEngineLayer.js';
 import { CapeGameEngineLayer } from './game/capegame/CapeGameEngineLayer.js';
@@ -297,25 +306,97 @@ const GAME_DEBUG = {
     },
 
     triggerBoss(worldNum = WorldNum_1) {
+        const startLoc =
+            worldNum === WorldNum_3
+                ? FreeRunStartAt_LAB3
+                : worldNum === WorldNum_2
+                  ? FreeRunStartAt_LAB2
+                  : FreeRunStartAt_LAB1;
+        const bossEnterMode =
+            worldNum === WorldNum_3
+                ? AutoLevelStateMode_BOSS3_ENTER
+                : worldNum === WorldNum_2
+                  ? AutoLevelStateMode_BOSS2_ENTER
+                  : AutoLevelStateMode_BOSS1_ENTER;
+
+        GAME_DEBUG.startFreeRun(startLoc);
+
         const g = _getActiveGameLayer();
-        if (g && g.player) {
-            const evtType =
-                worldNum === WorldNum_3
-                    ? GEventType_BOSS3_ACTIVATE
-                    : worldNum === WorldNum_2
-                      ? GEventType_BOSS2_ACTIVATE
-                      : GEventType_BOSS1_ACTIVATE;
-            GEventDispatcher.push_event(GEvent.cons_type(evtType).add_pt(g.player.position));
-            GEventDispatcher.dispatch_events();
-        } else {
-            const startMap =
-                worldNum === WorldNum_3
-                    ? 'boss3_start'
-                    : worldNum === WorldNum_2
-                      ? 'boss2_start'
-                      : 'boss1_start';
-            GAME_DEBUG.startLevel(startMap, worldNum);
+        if (!g || !g.player) return;
+
+        let autoLevel = null;
+        for (let i = 0; i < g.game_objects.length; i++) {
+            if (g.game_objects[i] instanceof AutoLevel) {
+                autoLevel = g.game_objects[i];
+                break;
+            }
         }
+
+        if (autoLevel) {
+            for (let i = autoLevel.map_sections.length - 1; i >= 0; i--) {
+                autoLevel.remove_map_section_from_current(autoLevel.map_sections[i], true);
+            }
+            for (let i = 0; i < autoLevel.queued_sections.length; i++) {
+                autoLevel.queued_sections[i].dealloc();
+            }
+            autoLevel.queued_sections.length = 0;
+            autoLevel.stored.length = 0;
+            autoLevel.has_pos_initial = false;
+            autoLevel.cur_state.mode = bossEnterMode;
+            autoLevel.load_into_queue(autoLevel.cur_state.get_level());
+            autoLevel.shift_queue_into_current();
+        }
+
+        // Switch immediately into BGMode_LAB with lab background & music
+        GEventDispatcher.immediate_event(GEvent.cons_type(GEventType_ENTER_LABAREA));
+        const bg = g.get_bg_layer();
+        if (bg) {
+            if (bg.normal_set) {
+                bg.normal_set.fadeout_ct = 0;
+                bg.normal_set.fadein_ct = 0;
+                bg.normal_set.setVisible(false);
+            }
+            if (bg.lab_set) {
+                bg.lab_set.fadein_ct = 0;
+                bg.lab_set.fadeout_ct = 0;
+                bg.lab_set.setVisible(true);
+                bg.lab_set.set_opacity(1);
+            }
+        }
+
+        // Position player on the flat boss platform just before the boss loader
+        let loader = null;
+        for (let i = 0; i < g.game_objects.length; i++) {
+            const obj = g.game_objects[i];
+            if (
+                obj instanceof CopterRobotLoader ||
+                obj instanceof SubBossLoader ||
+                obj instanceof RobotBossLoader
+            ) {
+                loader = obj;
+                break;
+            }
+        }
+
+        if (loader) {
+            g.player.setPosition(ccp(loader.position.x - 80, loader.position.y + 60));
+        } else if (g.islands && g.islands.length > 0) {
+            const firstIsl = g.islands[g.islands.length - 1];
+            g.player.setPosition(ccp(firstIsl.startX + 100, firstIsl.startY + 60));
+        }
+
+        g.move_player_toground();
+        g.player.start_pt = ccp(g.player.position.x, g.player.position.y);
+        g.player.setVisible(true);
+        g.do_runin_anim = false;
+        g.scrollup_pct = 0;
+        g.current_mode = GameEngineLayerMode_GAMEPLAY;
+        GEventDispatcher.immediate_event(
+            GEvent.cons_type(GEventType_MENU_SCROLLBGUP_PCT).add_f1(0, 0)
+        );
+        g.reset_camera();
+        g.follow_player();
+        g.update_render();
     },
 
     resetSave() {

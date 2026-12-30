@@ -2,6 +2,7 @@ import {
     CCSpriteFrame,
     CCAnimation,
     CCAnimate,
+    CGRectZero,
     ccp
 } from '../../cocos/index.js';
 import { Resource, TEX_EXPLOSION } from '../../util/Resource.js';
@@ -24,12 +25,12 @@ export class ExplosionParticle extends Particle {
         const texture = Resource.get_tex(TEX_EXPLOSION);
         const animFrames = [];
         for (let i = 0; i < a.length; i++) {
-            animFrames.push(
-                CCSpriteFrame.frameWithTexture(
-                    texture,
-                    FileCache.get_cgrect_from_plist(TEX_EXPLOSION, a[i])
-                )
-            );
+            const key = a[i];
+            const rect =
+                key && key !== 'empty'
+                    ? FileCache.get_cgrect_from_plist(TEX_EXPLOSION, key)
+                    : CGRectZero;
+            animFrames.push(CCSpriteFrame.frameWithTexture(texture, rect));
         }
         return CCAnimate.actionWithAnimation(CCAnimation.animationWithFrames(animFrames, speed), false);
     }
@@ -45,7 +46,7 @@ export class ExplosionParticle extends Particle {
     }
 
     cons_x(x, y) {
-        const anim = this.cons_anim(['1', '2', '3', '4', '5', '6', '7', 'empty'], 0.075);
+        const anim = this.cons_anim(['1', '2', '3', '4', '5', '6', '7', ''], 0.075);
         this.runAction(anim);
         this.sc = 1;
         this.setPosition(ccp(x, y));

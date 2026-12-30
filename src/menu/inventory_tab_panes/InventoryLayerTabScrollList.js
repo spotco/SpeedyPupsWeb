@@ -11,7 +11,7 @@ import { Common, CGPointAdd, TexRect } from '../../util/Common.js';
 import { ObjectPool } from '../../util/ObjectPool.js';
 import { Resource, TEX_NMENU_ITEMS, TEX_UI_INGAMEUI_SS, TEX_BLANK } from '../../util/Resource.js';
 import { FileCache } from '../../util/FileCache.js';
-import { MenuCommon, ClippingNode } from '../MenuCommon.js';
+import { MenuCommon, ClippingNode, TouchButton } from '../MenuCommon.js';
 import { ShopListTouchButton } from '../ShopListTouchButton.js';
 
 export class GenericListTouchButton extends ShopListTouchButton {
@@ -23,7 +23,8 @@ export class GenericListTouchButton extends ShopListTouchButton {
         this.disp_sprite = null;
 
         if (this.constructor === GenericListTouchButton) {
-            super.cons_pt(
+            TouchButton.prototype.cons_pt.call(
+                this,
                 CGPointZero,
                 Resource.get_tex(TEX_NMENU_ITEMS),
                 FileCache.get_cgrect_from_plist(TEX_NMENU_ITEMS, 'tshop_vscrolltab'),
