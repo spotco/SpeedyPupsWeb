@@ -293,6 +293,7 @@ export class CCDirector {
     const prev = prevPt ? { x: prevPt.x, y: prevPt.y } : { x: pt.x, y: pt.y };
     return {
       id,
+      identifier: id,
       x: p.x,
       y: p.y,
       location: p,
@@ -481,6 +482,12 @@ export class CCDirector {
   _bindInput(canvas) {
     const activeButtons = new Set();
 
+    const preventContextMenu = (e) => e.preventDefault();
+    canvas.addEventListener('contextmenu', preventContextMenu);
+    if (canvas.parentElement) {
+      canvas.parentElement.addEventListener('contextmenu', preventContextMenu);
+    }
+
     canvas.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       activeButtons.add(e.pointerId);
@@ -509,6 +516,24 @@ export class CCDirector {
       const pt = this._clientToLogical(e.clientX, e.clientY);
       this._dispatchPointerUp(e.pointerId, pt, e, true);
     });
+
+    const cancelAllPointers = (e) => {
+      if (activeButtons.size === 0) return;
+      const ids = Array.from(activeButtons);
+      activeButtons.clear();
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i];
+        const lastPt = this._activePointerPos.get(id) || { x: 0, y: 0 };
+        this._dispatchPointerUp(id, lastPt, e, true);
+      }
+    };
+
+    window.addEventListener('blur', cancelAllPointers);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', (e) => {
+        if (document.hidden) cancelAllPointers(e);
+      });
+    }
 
     window.addEventListener('keydown', (e) => this._dispatchKey('down', e));
     window.addEventListener('keyup', (e) => this._dispatchKey('up', e));

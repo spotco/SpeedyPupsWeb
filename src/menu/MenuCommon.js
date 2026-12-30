@@ -90,13 +90,29 @@ export class ClippingNode extends CCNode {
 }
 
 export class NMenuPage extends CCSprite {
-    setOpacity(opacity) {
-        super.setOpacity(opacity);
-        for (let i = 0; i < this.children.length; i++) {
-            const child = this.children[i];
-            if (child && typeof child.setOpacity === 'function') {
-                child.setOpacity(opacity);
+    constructor() {
+        super();
+        this.cascadeOpacityEnabled = true;
+    }
+
+    _cascadeDisplayedOpacity(node, parentOpacity) {
+        const kids = node.children;
+        for (let i = 0; i < kids.length; i++) {
+            const child = kids[i];
+            if (!child) continue;
+            const displayed = Math.round((child._realOpacity * parentOpacity) / 255);
+            child._displayedOpacity = displayed;
+            if (child.children && child.children.length > 0) {
+                this._cascadeDisplayedOpacity(child, displayed);
             }
+        }
+    }
+
+    setOpacity(opacity) {
+        const prevDisplayed = this._displayedOpacity;
+        super.setOpacity(opacity);
+        if (this._displayedOpacity < 255 || this._displayedOpacity !== prevDisplayed) {
+            this._cascadeDisplayedOpacity(this, this._displayedOpacity);
         }
     }
 

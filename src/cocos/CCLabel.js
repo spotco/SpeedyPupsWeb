@@ -69,7 +69,26 @@ export class CCLabelTTF extends CCSprite {
       this._ownTexture.dispose();
       this._ownTexture = null;
     }
+    this._texture = null;
+    this._dirty = true;
     super.cleanup();
+  }
+
+  onEnter() {
+    super.onEnter();
+    _liveTTFLabels.add(this);
+    if (this._dirty || ((!this._ownTexture || !this._ownTexture.loaded) && this._string && this._string.length > 0)) {
+      this._dirty = true;
+      this._updateTexture();
+    }
+  }
+
+  draw(renderer, worldMatrix) {
+    if (this._dirty || ((!this._ownTexture || !this._ownTexture.loaded) && this._string && this._string.length > 0)) {
+      this._dirty = true;
+      this._updateTexture();
+    }
+    super.draw(renderer, worldMatrix);
   }
 
   get string() { return this._string; }
@@ -77,7 +96,7 @@ export class CCLabelTTF extends CCSprite {
 
   setString(str) {
     const s = str != null ? String(str) : '';
-    if (this._string === s && !this._dirty) return;
+    if (this._string === s && !this._dirty && this._ownTexture && this._ownTexture.loaded) return;
     this._string = s;
     this._dirty = true;
     this._updateTexture();
@@ -173,10 +192,11 @@ export class CCLabelTTF extends CCSprite {
   }
 
   _updateTexture() {
-    if (!this._dirty) return;
+    if (!this._dirty && this._ownTexture && this._ownTexture.loaded) return;
     this._dirty = false;
 
     if (typeof document === 'undefined') return;
+    _liveTTFLabels.add(this);
     const scale = CC_CONTENT_SCALE_FACTOR();
     const fontPx = Math.max(1, Math.round(this._fontSize * scale));
     const fontSpec = `${fontPx}px '${this._fontName}', sans-serif`;

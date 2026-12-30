@@ -127,6 +127,7 @@ export class CapeGameEngineLayer extends CCLayer {
     this.touch_down = false;
     this.last_touch_down = false;
     this._pointer_down = false;
+    this._activeTouches = new Set();
     this._key_fly_down = new Set();
     this.initial_hold = true;
 
@@ -274,6 +275,7 @@ export class CapeGameEngineLayer extends CCLayer {
     this.touch_down = false;
     this.last_touch_down = false;
     this._pointer_down = false;
+    this._activeTouches.clear();
     this._key_fly_down.clear();
     this.initial_hold = true;
 
@@ -634,27 +636,46 @@ export class CapeGameEngineLayer extends CCLayer {
     this.ui.do_tutorial_anim();
   }
 
+  _getTouchId(t) {
+    if (!t) return 'default';
+    if (t.id !== undefined && t.id !== null) return t.id;
+    if (t.identifier !== undefined && t.identifier !== null) return t.identifier;
+    return 'default';
+  }
+
   _syncTouchDown() {
+    this._pointer_down = this._activeTouches.size > 0;
     this.touch_down = this._pointer_down || this._key_fly_down.size > 0;
   }
 
-  ccTouchesBegan(_touches, _event) {
+  ccTouchesBegan(touches, _event) {
     if (this._pause) return;
-    this._pointer_down = true;
+    if (touches && touches.length > 0) {
+      for (let i = 0; i < touches.length; i++) {
+        this._activeTouches.add(this._getTouchId(touches[i]));
+      }
+    } else {
+      this._activeTouches.add('default');
+    }
     this.initial_hold = false;
     this._syncTouchDown();
   }
 
   ccTouchesMoved(_touches, _event) {}
 
-  ccTouchesEnded(_touches, _event) {
-    this._pointer_down = false;
+  ccTouchesEnded(touches, _event) {
+    if (touches && touches.length > 0) {
+      for (let i = 0; i < touches.length; i++) {
+        this._activeTouches.delete(this._getTouchId(touches[i]));
+      }
+    } else {
+      this._activeTouches.clear();
+    }
     this._syncTouchDown();
   }
 
-  ccTouchesCancelled(_touches, _event) {
-    this._pointer_down = false;
-    this._syncTouchDown();
+  ccTouchesCancelled(touches, _event) {
+    this.ccTouchesEnded(touches, _event);
   }
 
   onKeyDown(e) {
@@ -683,15 +704,28 @@ export class CapeGameEngineLayer extends CCLayer {
   pause(do_pause) {
     this._pause = Boolean(do_pause);
     if (this._pause) {
+      this._activeTouches.clear();
       this._pointer_down = false;
       this._key_fly_down.clear();
       this.touch_down = false;
     }
   }
 
+  onExit() {
+    this._activeTouches.clear();
+    this._pointer_down = false;
+    this._key_fly_down.clear();
+    this.touch_down = false;
+    super.onExit();
+  }
+
   exit() {
     if (this._exited) return;
     this._exited = true;
+    this._activeTouches.clear();
+    this._pointer_down = false;
+    this._key_fly_down.clear();
+    this.touch_down = false;
 
     if (this.parent) {
       this.parent.setPosition(CGPointZero);

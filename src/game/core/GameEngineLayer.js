@@ -306,9 +306,26 @@ export class GameEngineLayer extends CCLayer {
 
         this.particle_holder = null;
 
-        // Keyboard state for angled dash & jump tracking
+        // Keyboard & multi-touch state for angled dash & jump tracking
         this._heldKeys = new Set();
+        this._activeGameplayTouches = new Set();
+        this._activeClockTouches = new Set();
+        this._primaryGameplayTouchId = null;
         this._exited = false;
+    }
+
+    _getTouchId(t) {
+        if (!t) return 'default';
+        if (t.id !== undefined && t.id !== null) return t.id;
+        if (t.identifier !== undefined && t.identifier !== null) return t.identifier;
+        return 'default';
+    }
+
+    _clearActiveTouches() {
+        this._activeGameplayTouches.clear();
+        this._activeClockTouches.clear();
+        this._primaryGameplayTouchId = null;
+        _began_hold_clockbutton = false;
     }
 
     get_ui_layer() {
@@ -367,6 +384,7 @@ export class GameEngineLayer extends CCLayer {
         }
 
         GameControlImplementation.reset_control_state();
+        this._clearActiveTouches();
         GEventDispatcher.add_listener(this);
         this.refresh_viewbox_cache = true;
         const player_start_pt = this.loadMap(map_filename);
@@ -514,6 +532,7 @@ export class GameEngineLayer extends CCLayer {
         this.player.reset();
         this.reset_camera();
         GameControlImplementation.reset_control_state();
+        this._clearActiveTouches();
         this._heldKeys.clear();
         this.follow_player();
         this.current_mode = GameEngineLayerMode_GAMEPLAY;
@@ -838,6 +857,7 @@ export class GameEngineLayer extends CCLayer {
                     );
                     AudioManager.bgm_stop();
                     GameControlImplementation.reset_control_state();
+                    this._clearActiveTouches();
                     Common.unset_dt();
                 }
             }
@@ -912,6 +932,9 @@ export class GameEngineLayer extends CCLayer {
             if (this.current_mode === GameEngineLayerMode_GAMEPLAY) {
                 this.stored_mode = this.current_mode;
                 this.current_mode = GameEngineLayerMode_PAUSED;
+                this._clearActiveTouches();
+                this._heldKeys.clear();
+                GameControlImplementation.reset_control_state();
                 CCDirectorDisplayLink.set_framemodct(1);
                 const ui = this.get_ui_layer();
                 if (ui) ui.pause_action();
@@ -953,6 +976,7 @@ export class GameEngineLayer extends CCLayer {
             this.current_mode = GameEngineLayerMode_CAPEOUT;
             this.player.reset_params();
             GameControlImplementation.reset_control_state();
+            this._clearActiveTouches();
             this.runout_ct = 100;
             this.player.current_island = null;
             this.do_boss_capegame = false;
@@ -964,6 +988,7 @@ export class GameEngineLayer extends CCLayer {
             this.current_mode = GameEngineLayerMode_CAPEOUT;
             this.player.reset_params();
             GameControlImplementation.reset_control_state();
+            this._clearActiveTouches();
             this.runout_ct = 100;
             this.player.current_island = null;
             this.do_boss_capegame = true;
@@ -1047,11 +1072,19 @@ export class GameEngineLayer extends CCLayer {
         GEventDispatcher.push_event(GEvent.cons_type(GEventType_ASK_CONTINUE));
     }
 
+    onExit() {
+        this._clearActiveTouches();
+        this._heldKeys.clear();
+        GameControlImplementation.reset_control_state();
+        super.onExit();
+    }
+
     exit() {
         if (this._exited) return;
         this._exited = true;
 
         this.unscheduleAllSelectors();
+        this._clearActiveTouches();
         this._heldKeys.clear();
         ScoreManager.set_world(this.world_mode.cur_world, this.score.get_score());
 
@@ -1267,25 +1300,32 @@ export class GameEngineLayer extends CCLayer {
         if (this.current_mode !== GameEngineLayerMode_GAMEPLAY) return;
         if (!touches || touches.length === 0) return;
 
-        const t = touches[0];
-        const touch = typeof t.locationInView === 'function' ? t.locationInView() : ccp(t.x, Common.SCREEN().height - t.y);
+        for (let i = 0; i < touches.length; i++) {
+            const t = touches[i];
+            const tid = this._getTouchId(t);
+            const touch = typeof t.locationInView === 'function'
+                ? t.locationInView()
+                : ccp(t.x, Common.SCREEN().height - t.y);
 
-        if (this.player.is_clockeffect()) {
-            const yflipped_touch = ccp(touch.x, Common.SCREEN().height - touch.y);
-            const touch_corner = Common.screen_pctwid(0.82, 0.09);
-            touch_corner.y += 40;
-            touch_corner.x -= 20;
-            if (yflipped_touch.x > touch_corner.x && yflipped_touch.y < touch_corner.y) {
+            let isClockTouch = false;
+            if (this.player.is_clockeffect()) {
+                const yflipped_touch = ccp(touch.x, Common.SCREEN().height - touch.y);
+                const touch_corner = Common.screen_pctwid(0.82, 0.09);
+                touch_corner.y += 40;
+                touch_corner.x -= 20;
+                if (yflipped_touch.x > touch_corner.x && yflipped_touch.y < touch_corner.y) {
+                    isClockTouch = true;
+                }
+            }
+
+            if (isClockTouch) {
+                this._activeClockTouches.add(tid);
                 _began_hold_clockbutton = true;
             } else {
-                _began_hold_clockbutton = false;
+                this._activeGameplayTouches.add(tid);
+                this._primaryGameplayTouchId = tid;
+                GameControlImplementation.touch_begin(touch);
             }
-        } else {
-            _began_hold_clockbutton = false;
-        }
-
-        if (!_began_hold_clockbutton) {
-            GameControlImplementation.touch_begin(touch);
         }
     }
 
@@ -1293,35 +1333,80 @@ export class GameEngineLayer extends CCLayer {
         if (this.current_mode !== GameEngineLayerMode_GAMEPLAY) return;
         if (!touches || touches.length === 0) return;
 
-        const t = touches[0];
-        const touch = typeof t.locationInView === 'function' ? t.locationInView() : ccp(t.x, Common.SCREEN().height - t.y);
+        for (let i = 0; i < touches.length; i++) {
+            const t = touches[i];
+            const tid = this._getTouchId(t);
+            if (!this._activeGameplayTouches.has(tid)) continue;
+            if (this._primaryGameplayTouchId !== null && tid !== this._primaryGameplayTouchId) continue;
 
-        if (!_began_hold_clockbutton) {
+            const touch = typeof t.locationInView === 'function'
+                ? t.locationInView()
+                : ccp(t.x, Common.SCREEN().height - t.y);
             GameControlImplementation.touch_move(touch);
         }
     }
 
     ccTouchesEnded(touches, _event) {
-        if (this.current_mode !== GameEngineLayerMode_GAMEPLAY) return;
         if (!touches || touches.length === 0) return;
 
-        const t = touches[0];
-        const touch = typeof t.locationInView === 'function' ? t.locationInView() : ccp(t.x, Common.SCREEN().height - t.y);
+        for (let i = 0; i < touches.length; i++) {
+            const t = touches[i];
+            const tid = this._getTouchId(t);
+            const touch = typeof t.locationInView === 'function'
+                ? t.locationInView()
+                : ccp(t.x, Common.SCREEN().height - t.y);
 
-        if (!_began_hold_clockbutton) {
-            GameControlImplementation.touch_end(touch);
-        }
+            if (this._activeClockTouches.has(tid)) {
+                this._activeClockTouches.delete(tid);
+                _began_hold_clockbutton = this._activeClockTouches.size > 0;
+                if (this.current_mode === GameEngineLayerMode_GAMEPLAY) {
+                    GameControlImplementation.set_clockbutton_hold(
+                        !GameControlImplementation.get_clockbutton_hold()
+                    );
+                }
+                continue;
+            }
 
-        if (_began_hold_clockbutton) {
-            GameControlImplementation.set_clockbutton_hold(
-                !GameControlImplementation.get_clockbutton_hold()
-            );
+            if (this._activeGameplayTouches.has(tid)) {
+                this._activeGameplayTouches.delete(tid);
+                if (this._primaryGameplayTouchId === tid) {
+                    const next = this._activeGameplayTouches.values().next();
+                    this._primaryGameplayTouchId = next.done ? null : next.value;
+                }
+                if (this._activeGameplayTouches.size === 0) {
+                    GameControlImplementation.touch_end(touch);
+                }
+            }
         }
-        _began_hold_clockbutton = false;
     }
 
-    ccTouchesCancelled(touches, event) {
-        this.ccTouchesEnded(touches, event);
+    ccTouchesCancelled(touches, _event) {
+        if (!touches || touches.length === 0) return;
+
+        for (let i = 0; i < touches.length; i++) {
+            const t = touches[i];
+            const tid = this._getTouchId(t);
+            const touch = typeof t.locationInView === 'function'
+                ? t.locationInView()
+                : ccp(t.x, Common.SCREEN().height - t.y);
+
+            if (this._activeClockTouches.has(tid)) {
+                this._activeClockTouches.delete(tid);
+                _began_hold_clockbutton = this._activeClockTouches.size > 0;
+                continue;
+            }
+
+            if (this._activeGameplayTouches.has(tid)) {
+                this._activeGameplayTouches.delete(tid);
+                if (this._primaryGameplayTouchId === tid) {
+                    const next = this._activeGameplayTouches.values().next();
+                    this._primaryGameplayTouchId = next.done ? null : next.value;
+                }
+                if (this._activeGameplayTouches.size === 0) {
+                    GameControlImplementation.touch_end(touch);
+                }
+            }
+        }
     }
 
     // Desktop keyboard controls

@@ -28,10 +28,10 @@ export class CCMenuItem extends CCNode {
     this._activeArea = CGRectMake(0, 0, 0, 0);
     this._callback = null;
 
-    if (typeof targetOrBlock === 'function') {
-      this._callback = targetOrBlock;
-    } else if (targetOrBlock && selector) {
+    if (targetOrBlock && selector !== undefined && selector !== null) {
       this.setTarget(targetOrBlock, selector);
+    } else if (typeof targetOrBlock === 'function') {
+      this._callback = targetOrBlock;
     }
   }
 
@@ -95,7 +95,7 @@ export class CCMenuItem extends CCNode {
       if (typeof selector === 'function') {
         selector.call(target, sender);
       } else if (typeof target[selector] === 'function') {
-        target[selector](sender);
+        target[selector].call(target, sender);
       }
     };
   }
@@ -134,14 +134,14 @@ export class CCMenuItemSprite extends CCMenuItem {
       disabledSprite = arg3;
       target = arg4;
       sel = arg5;
-    } else if (typeof arg3 === 'function') {
+    } else if (typeof arg3 === 'function' && (arg4 === undefined || arg4 === null)) {
       // 3 args: (normal, selected, block)
       target = arg3;
     } else if (arg3 instanceof CCNode && (arg4 === undefined || arg4 === null)) {
       // 3 args: (normal, selected, disabledSprite)
       disabledSprite = arg3;
     } else {
-      // 4 args: (normal, selected, target, selector) — target may be a CCNode
+      // 4 args: (normal, selected, target, selector) — target may be a CCNode or ES6 class
       target = arg3;
       sel = arg4;
     }

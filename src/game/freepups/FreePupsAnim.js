@@ -54,6 +54,7 @@ export const FreePupsAnimMode_BREAKANDFALL = 2;
 export const FreePupsAnimMode_MENU = 3;
 
 const tFADEOUTLAYER = 51;
+const GAMEENGINE_INF_LIVES = -99;
 
 class CCSprite_WithVel extends CSF_CCSprite {
   constructor() {
@@ -270,7 +271,7 @@ export class FreePupsAnim extends CCLayer {
       Common.pct_of_obj(livesbg, 0.5, 0.5),
       ccc3(255, 255, 255),
       30,
-      `${gLives}`
+      `${gLives === GAMEENGINE_INF_LIVES ? '\u221E' : gLives}`
     ).set_scale(1 / csf);
     livesbg.addChild(pause_lives_disp);
 

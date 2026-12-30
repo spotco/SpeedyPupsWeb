@@ -41,7 +41,6 @@ import {
     GEventType_MENU_MAKERUNPARTICLE,
     GEventType_MENU_SCROLLBGUP_PCT,
 } from '../../util/GEventDispatcher.js';
-import { FBShare, TWTShare } from '../../util/SdkStubs.js';
 import {
     FreeRunStartAtManager,
     FreeRunStartAt_TUTORIAL,
@@ -175,34 +174,12 @@ export class NMenuPlayPage extends NMenuPage {
         this.share_buttons.setPosition(CGPointZero);
         this.addChild(this.share_buttons);
 
-        const fb_button = MenuCommon.item_from(
-            TEX_NMENU_ITEMS,
-            'facebook',
-            FBShare,
-            'share',
-            Common.screen_pctwid(0.01, 0.99)
-        );
-        fb_button.setScale(0.6 * CC_CONTENT_SCALE_FACTOR());
-        fb_button.setAnchorPoint(ccp(0, 1));
-        this.share_buttons.addChild(fb_button);
-
-        const twt_button = MenuCommon.item_from(
-            TEX_NMENU_ITEMS,
-            'twitter',
-            TWTShare,
-            'share',
-            CGPointAdd(fb_button.position, ccp(fb_button.boundingBox().size.width + 5, 0))
-        );
-        twt_button.setScale(0.6 * CC_CONTENT_SCALE_FACTOR());
-        twt_button.setAnchorPoint(ccp(0, 1));
-        this.share_buttons.addChild(twt_button);
-
         const yt_button = MenuCommon.item_from(
             TEX_NMENU_ITEMS,
             'youtube',
             NMenuPlayPage,
             'yt_share',
-            CGPointAdd(twt_button.position, ccp(twt_button.boundingBox().size.width + 5, 0))
+            Common.screen_pctwid(0.01, 0.99)
         );
         yt_button.setScale(0.6 * CC_CONTENT_SCALE_FACTOR());
         yt_button.setAnchorPoint(ccp(0, 1));

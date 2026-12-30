@@ -417,6 +417,18 @@ export class GLRenderer {
     };
     this._onResize = resize;
     window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', () => {
+      resize();
+      requestAnimationFrame(resize);
+    });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', resize);
+    }
+    const container = this.canvas.parentElement;
+    if (container && typeof ResizeObserver !== 'undefined') {
+      this._resizeObserver = new ResizeObserver(resize);
+      this._resizeObserver.observe(container);
+    }
     resize();
   }
 
