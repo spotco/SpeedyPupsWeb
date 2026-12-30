@@ -224,9 +224,12 @@ export class InventoryTabPane_Settings extends InventoryTabPane {
     }
 
     toggle_play_bgm() {
-        AudioManager.set_play_bgm(!AudioManager.get_play_bgm());
-        AudioManager.playbgm_imm(BGM_GROUP_MENU);
-        UserInventory.set_bgm_muted(!AudioManager.get_play_bgm());
+        const nextPlay = !AudioManager.get_play_bgm();
+        AudioManager.set_play_bgm(nextPlay);
+        if (nextPlay && AudioManager.get_cur_group() === -1) {
+            AudioManager.playbgm_imm(BGM_GROUP_MENU);
+        }
+        UserInventory.set_bgm_muted(!nextPlay);
     }
 
     toggle_play_sfx() {

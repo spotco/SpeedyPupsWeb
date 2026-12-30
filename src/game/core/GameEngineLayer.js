@@ -422,6 +422,7 @@ export class GameEngineLayer extends CCLayer {
         this.current_continue_cost = DEFAULT_CONTINUE_COST;
         this.player_starting_pos = ccp(player_start_pt.x, player_start_pt.y);
         Common.unset_dt();
+        AudioManager.set_paused(false);
 
         this.play_worldnum_bgm();
     }
@@ -746,13 +747,13 @@ export class GameEngineLayer extends CCLayer {
                 );
             } else {
                 this.current_mode = GameEngineLayerMode_CAPEIN;
+                this.play_worldnum_bgm();
                 const ui = this.get_ui_layer();
                 if (ui) ui.show_cover(false);
             }
             this.update_render();
         } else if (this.current_mode === GameEngineLayerMode_CAPEIN) {
             if (this.do_runin_anim) {
-                this.play_worldnum_bgm();
                 this.do_runin_anim = false;
             }
 
@@ -932,6 +933,7 @@ export class GameEngineLayer extends CCLayer {
             if (this.current_mode === GameEngineLayerMode_GAMEPLAY) {
                 this.stored_mode = this.current_mode;
                 this.current_mode = GameEngineLayerMode_PAUSED;
+                AudioManager.set_paused(true);
                 this._clearActiveTouches();
                 this._heldKeys.clear();
                 GameControlImplementation.reset_control_state();
@@ -944,6 +946,7 @@ export class GameEngineLayer extends CCLayer {
         } else if (e.type === GEventType_UNPAUSE) {
             if (this.current_mode === GameEngineLayerMode_PAUSED) {
                 this.current_mode = this.stored_mode;
+                AudioManager.set_paused(false);
                 const ui = this.get_ui_layer();
                 if (ui) ui.unpause_action();
             }
@@ -1073,6 +1076,7 @@ export class GameEngineLayer extends CCLayer {
     }
 
     onExit() {
+        AudioManager.set_paused(false);
         this._clearActiveTouches();
         this._heldKeys.clear();
         GameControlImplementation.reset_control_state();
@@ -1082,6 +1086,7 @@ export class GameEngineLayer extends CCLayer {
     exit() {
         if (this._exited) return;
         this._exited = true;
+        AudioManager.set_paused(false);
 
         this.unscheduleAllSelectors();
         this._clearActiveTouches();

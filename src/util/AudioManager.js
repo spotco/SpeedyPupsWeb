@@ -1,5 +1,5 @@
 import { CCDirector, clampf } from '../cocos/index.js';
-import { Common, SIG } from './Common.js';
+import { Common } from './Common.js';
 
 export const BGM_GROUP_WORLD1 = 0;
 export const BGM_GROUP_LAB = 1;
@@ -142,9 +142,23 @@ const MAX_POLYPHONY = 4;
 const BG_MODE_NIGHT = 1;
 const BG_MODE_DAY_TO_NIGHT = 2;
 
+// Fade timing constants (gain units per second)
+const BGM_FADE_DURATION = 0.30;         // ~300ms smooth track fade-in / fade-out
+const BGM_FADE_RATE = 1 / BGM_FADE_DURATION;
+const DAY_NIGHT_FADE_DURATION = 1.8;    // smooth Day <-> Night crossfade
+const DAY_NIGHT_FADE_RATE = 1 / DAY_NIGHT_FADE_DURATION;
+const SILENT_EPSILON = 0.001;
+const TICK_UNIT_SEC = 0.2;              // original AudioManager tick duration for mute/invincible counters
+
 let _audioCtx = null;
+let _musicMasterGain = null;
+let _sfxMasterGain = null;
 let _unlocked = false;
 let _unlockListenersAttached = false;
+let _visibilityListenersAttached = false;
+let _hidden = false;
+let _suspendedByVisibility = false;
+let _paused = false;
 
 let _playsfx = true;
 let _playbgm = true;
@@ -152,34 +166,46 @@ let _playbgm = true;
 let _curgroup = -1;
 let _prevgroup = BGM_GROUP_MENU;
 
+// Active Web Audio BGM track wrappers:
+// { url, filename, role, source, gainNode, gain, targetGain, fadeRate, playing, stopped }
 let _bgm1 = null;
 let _bgm2 = null;
 let _bgmInvincible = null;
+const _fadingOutTracks = [];
 
-let _bgm1Gain = 1;
-let _bgm2Gain = 0;
 let _bgm1GainTar = 1;
 let _bgm2GainTar = 0;
+let _bgm1FadeRate = BGM_FADE_RATE;
+let _bgm2FadeRate = BGM_FADE_RATE;
 
+// Counters stored in original 0.2s tick units (decremented continuously per frame by dt / 0.2)
 let _muteMusicCt = 0;
-let _stoBgm1Gain = 1;
-let _stoBgm2Gain = 0;
-
 let _playInvincible = 0;
-let _invStartBgm1Gain = 1;
-let _invStartBgm2Gain = 0;
 
+// Generation tokens to invalidate stale async fetch/decode operations on rapid switches
+let _bgmGeneration = 0;
+let _invGeneration = 0;
+let _bgmLoadingGroup = -1;
+let _bgmLoadingGen = -1;
+let _invLoadingGen = -1;
+
+// Fallback pending BGM spec if AudioContext could not be constructed before first gesture
 let _pendingBgmAction = null;
 
+// Caches keyed by filename so each asset is fetched & decoded at most once
 const _sfxRawBuffers = new Map();
 const _sfxDecodedBuffers = new Map();
 const _sfxDecodingPromises = new Map();
 const _sfxActiveCounts = new Map();
 
+const _bgmRawBuffers = new Map();
+const _bgmDecodedBuffers = new Map();
+const _bgmDecodingPromises = new Map();
+
 let _queuedCallbacks = [];
-let _updateAccum = 0;
 let _updateScheduled = false;
-let _fallbackTimer = null;
+let _rafFallbackId = null;
+let _rafLastTime = 0;
 
 let _bgTimeGetter = null;
 
@@ -190,148 +216,334 @@ function _ensureAudioContext() {
     if (!Ctx) return null;
     try {
         _audioCtx = new Ctx();
+        _musicMasterGain = _audioCtx.createGain();
+        _musicMasterGain.gain.value = 1;
+        _musicMasterGain.connect(_audioCtx.destination);
+
+        _sfxMasterGain = _audioCtx.createGain();
+        _sfxMasterGain.gain.value = 1;
+        _sfxMasterGain.connect(_audioCtx.destination);
+
         if (_audioCtx.state === 'running') {
             _unlocked = true;
         }
     } catch (_) {
         _audioCtx = null;
+        _musicMasterGain = null;
+        _sfxMasterGain = null;
     }
     return _audioCtx;
 }
 
-function _safeSetVolume(audioEl, vol) {
-    if (!audioEl) return;
+function _isNightTime() {
+    if (typeof _bgTimeGetter !== 'function') return false;
     try {
-        audioEl.volume = clampf(vol, 0, 1);
+        const t = _bgTimeGetter();
+        return t === BG_MODE_NIGHT || t === BG_MODE_DAY_TO_NIGHT;
     } catch (_) {
-        // Ignore in restricted environments
+        return false;
     }
 }
 
-function _safePlayAudio(audioEl) {
-    if (!audioEl) return;
-    try {
-        const p = audioEl.play();
-        if (p && typeof p.catch === 'function') {
-            p.catch(() => {
-                // Autoplay blocked before gesture; will start on unlock
-            });
+function _applyTrackGain(track, value) {
+    if (!track || track.stopped) return;
+    const clamped = clampf(value, 0, 1);
+    track.gain = clamped;
+    if (track.gainNode && _audioCtx) {
+        try {
+            const now = _audioCtx.currentTime;
+            track.gainNode.gain.cancelScheduledValues(now);
+            track.gainNode.gain.setValueAtTime(clamped, now);
+            track.gainNode.gain.value = clamped;
+        } catch (_) {
+            try {
+                track.gainNode.gain.value = clamped;
+            } catch (__) {}
         }
-    } catch (_) {
-        // Ignore autoplay errors
     }
 }
 
-function _safeStopAudio(audioEl) {
-    if (!audioEl) return;
-    try {
-        audioEl.pause();
-        audioEl.currentTime = 0;
-    } catch (_) {
-        // Ignore
+function _stopAndDisconnectTrack(track) {
+    if (!track || track.stopped) return;
+    track.stopped = true;
+    track.playing = false;
+    track.gain = 0;
+    track.targetGain = 0;
+
+    if (track.source) {
+        try {
+            track.source.onended = null;
+        } catch (_) {}
+        try {
+            track.source.stop(0);
+        } catch (_) {}
+        try {
+            track.source.disconnect();
+        } catch (_) {}
+        track.source = null;
+    }
+
+    if (track.gainNode) {
+        try {
+            track.gainNode.gain.value = 0;
+        } catch (_) {}
+        try {
+            track.gainNode.disconnect();
+        } catch (_) {}
+        track.gainNode = null;
     }
 }
 
-function _createMusicElement(filename) {
-    if (typeof Audio === 'undefined') return null;
-    try {
-        const el = new Audio(MUSIC_BASE_PATH + filename);
-        el.loop = true;
-        el.preload = 'auto';
-        return el;
-    } catch (_) {
-        return null;
+function _retireTrack(track) {
+    if (!track || track.stopped) return;
+    if (track.gain <= SILENT_EPSILON) {
+        _stopAndDisconnectTrack(track);
+        return;
     }
+    track.role = 'fadingOut';
+    track.targetGain = 0;
+    track.fadeRate = BGM_FADE_RATE;
+    _fadingOutTracks.push(track);
+}
+
+function _retireBgmPair() {
+    if (_bgm1) {
+        const t1 = _bgm1;
+        _bgm1 = null;
+        _retireTrack(t1);
+    }
+    if (_bgm2) {
+        const t2 = _bgm2;
+        _bgm2 = null;
+        _retireTrack(t2);
+    }
+}
+
+function _retireInvincible() {
+    if (_bgmInvincible) {
+        const inv = _bgmInvincible;
+        _bgmInvincible = null;
+        _retireTrack(inv);
+    }
+}
+
+function _retireAllActive() {
+    _retireBgmPair();
+    _retireInvincible();
+}
+
+function _createStartedTrack(ctx, buffer, filename, role, startTime, initialGain, targetGain, fadeRate) {
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+
+    const gainNode = ctx.createGain();
+    const g0 = clampf(initialGain, 0, 1);
+    try {
+        gainNode.gain.setValueAtTime(g0, startTime);
+        gainNode.gain.value = g0;
+    } catch (_) {
+        gainNode.gain.value = g0;
+    }
+
+    source.connect(gainNode);
+    gainNode.connect(_musicMasterGain || ctx.destination);
+
+    const track = {
+        url: MUSIC_BASE_PATH + filename,
+        filename,
+        role,
+        source,
+        gainNode,
+        gain: g0,
+        targetGain: clampf(targetGain, 0, 1),
+        fadeRate: fadeRate || BGM_FADE_RATE,
+        playing: true,
+        stopped: false
+    };
+
+    source.start(startTime);
+    return track;
+}
+
+function _primeIOSAudio(ctx) {
+    if (!ctx) return;
+    try {
+        const silentBuf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(ctx.destination);
+        src.start(0);
+    } catch (_) {}
 }
 
 function _attachUnlockListeners() {
     if (_unlockListenersAttached || typeof window === 'undefined') return;
     _unlockListenersAttached = true;
 
+    const events = ['touchstart', 'touchend', 'pointerdown', 'click', 'keydown'];
+
+    const removeAll = () => {
+        for (let i = 0; i < events.length; i++) {
+            window.removeEventListener(events[i], unlock, true);
+        }
+    };
+
     const unlock = () => {
-        _unlocked = true;
         const ctx = _ensureAudioContext();
-        if (ctx && ctx.state === 'suspended') {
+        if (!ctx) return;
+
+        const wasSuspended = ctx.state !== 'running';
+
+        _primeIOSAudio(ctx);
+
+        if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
             try {
-                ctx.resume().catch(() => {});
+                // Brief anti-click ramp on music master gain when unlocking suspended audio
+                if (_musicMasterGain && wasSuspended) {
+                    const now = ctx.currentTime;
+                    _musicMasterGain.gain.cancelScheduledValues(now);
+                    _musicMasterGain.gain.setValueAtTime(0.001, now);
+                    _musicMasterGain.gain.linearRampToValueAtTime(1, now + 0.04);
+                }
+                const p = ctx.resume();
+                if (p && typeof p.then === 'function') {
+                    p.then(() => {
+                        if (_audioCtx && _audioCtx.state === 'running') {
+                            _unlocked = true;
+                            removeAll();
+                        }
+                    }).catch(() => {});
+                }
             } catch (_) {}
         }
 
-        if (_pendingBgmAction) {
-            const action = _pendingBgmAction;
-            _pendingBgmAction = null;
-            action();
-        } else if (_playbgm) {
-            if (_bgm1 && _bgm1.paused) _safePlayAudio(_bgm1);
-            if (_bgm2 && _bgm2.paused) _safePlayAudio(_bgm2);
-            if (_playInvincible > 0 && _bgmInvincible && _bgmInvincible.paused) {
-                _safePlayAudio(_bgmInvincible);
-            }
+        if (ctx.state === 'running') {
+            _unlocked = true;
+            removeAll();
         }
 
-        window.removeEventListener('pointerdown', unlock, true);
-        window.removeEventListener('touchstart', unlock, true);
-        window.removeEventListener('mousedown', unlock, true);
-        window.removeEventListener('keydown', unlock, true);
+        // Only run fallback pending action if AudioContext was unavailable when playbgm was called
+        if (_pendingBgmAction) {
+            const pending = _pendingBgmAction;
+            _pendingBgmAction = null;
+            if (pending.gen === _bgmGeneration) {
+                pending.run();
+            }
+        }
     };
 
-    window.addEventListener('pointerdown', unlock, true);
-    window.addEventListener('touchstart', unlock, true);
-    window.addEventListener('mousedown', unlock, true);
-    window.addEventListener('keydown', unlock, true);
+    for (let i = 0; i < events.length; i++) {
+        window.addEventListener(events[i], unlock, true);
+    }
 }
 
-async function _fetchSfxRaw(filename) {
-    if (_sfxRawBuffers.has(filename)) {
-        return _sfxRawBuffers.get(filename);
+function _attachVisibilityListeners() {
+    if (_visibilityListenersAttached || typeof window === 'undefined') return;
+    _visibilityListenersAttached = true;
+
+    const suspendForBackground = () => {
+        _hidden = true;
+        if (_audioCtx && _audioCtx.state === 'running') {
+            _suspendedByVisibility = true;
+            try {
+                const p = _audioCtx.suspend();
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch (_) {}
+        }
+    };
+
+    const resumeFromBackground = () => {
+        _hidden = false;
+        if (_suspendedByVisibility && _audioCtx) {
+            _suspendedByVisibility = false;
+            if (_audioCtx.state === 'suspended' || _audioCtx.state === 'interrupted') {
+                try {
+                    const p = _audioCtx.resume();
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                } catch (_) {}
+            }
+        }
+    };
+
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) {
+                suspendForBackground();
+            } else {
+                resumeFromBackground();
+            }
+        });
+    }
+
+    window.addEventListener('pagehide', suspendForBackground);
+    window.addEventListener('pageshow', () => {
+        if (typeof document === 'undefined' || !document.hidden) {
+            resumeFromBackground();
+        }
+    });
+}
+
+async function _fetchRawBuffer(cache, basePath, filename) {
+    if (cache.has(filename)) {
+        return cache.get(filename);
     }
     try {
-        const resp = await fetch(SFX_BASE_PATH + filename);
+        const resp = await fetch(basePath + filename);
         if (!resp.ok) return null;
         const buf = await resp.arrayBuffer();
-        _sfxRawBuffers.set(filename, buf);
+        cache.set(filename, buf);
         return buf;
     } catch (_) {
         return null;
     }
 }
 
-async function _getDecodedSfx(filename) {
-    if (_sfxDecodedBuffers.has(filename)) {
-        return _sfxDecodedBuffers.get(filename);
+async function _getDecodedBuffer(rawCache, decodedCache, promiseCache, basePath, filename) {
+    if (decodedCache.has(filename)) {
+        return decodedCache.get(filename);
     }
-    if (_sfxDecodingPromises.has(filename)) {
-        return _sfxDecodingPromises.get(filename);
+    if (promiseCache.has(filename)) {
+        return promiseCache.get(filename);
     }
 
     const promise = (async () => {
         const ctx = _ensureAudioContext();
         if (!ctx) return null;
-        const raw = await _fetchSfxRaw(filename);
+        const raw = await _fetchRawBuffer(rawCache, basePath, filename);
         if (!raw) return null;
         try {
             const copy = raw.slice(0);
             const decoded = await ctx.decodeAudioData(copy);
-            _sfxDecodedBuffers.set(filename, decoded);
+            decodedCache.set(filename, decoded);
             return decoded;
         } catch (_) {
             return null;
         } finally {
-            _sfxDecodingPromises.delete(filename);
+            promiseCache.delete(filename);
         }
     })();
 
-    _sfxDecodingPromises.set(filename, promise);
+    promiseCache.set(filename, promise);
     return promise;
 }
 
-function _playDecodedBuffer(filename, buffer) {
-    if (!_playsfx || !buffer) return 0;
+function _getDecodedSfx(filename) {
+    return _getDecodedBuffer(_sfxRawBuffers, _sfxDecodedBuffers, _sfxDecodingPromises, SFX_BASE_PATH, filename);
+}
+
+function _getDecodedBgm(filename) {
+    return _getDecodedBuffer(_bgmRawBuffers, _bgmDecodedBuffers, _bgmDecodingPromises, MUSIC_BASE_PATH, filename);
+}
+
+function _playDecodedSfxBuffer(filename, buffer) {
+    if (!_playsfx || !buffer || _hidden) return 0;
     const ctx = _ensureAudioContext();
     if (!ctx) return 0;
-    if (ctx.state === 'suspended') {
+    if (ctx.state === 'suspended' && !_suspendedByVisibility && _unlocked) {
         try {
-            ctx.resume().catch(() => {});
+            const p = ctx.resume();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
         } catch (_) {}
     }
 
@@ -343,11 +555,12 @@ function _playDecodedBuffer(filename, buffer) {
     try {
         const source = ctx.createBufferSource();
         source.buffer = buffer;
-        source.connect(ctx.destination);
+        source.connect(_sfxMasterGain || ctx.destination);
         _sfxActiveCounts.set(filename, active + 1);
         source.onended = () => {
             const cur = _sfxActiveCounts.get(filename) || 1;
             _sfxActiveCounts.set(filename, Math.max(0, cur - 1));
+            try { source.disconnect(); } catch (_) {}
         };
         source.start(0);
         return buffer.duration || 0;
@@ -356,13 +569,193 @@ function _playDecodedBuffer(filename, buffer) {
     }
 }
 
+function _stepGainToward(current, target, rate, dt) {
+    if (Math.abs(target - current) <= SILENT_EPSILON) {
+        return target;
+    }
+    const delta = rate * dt;
+    if (target > current) {
+        return Math.min(target, current + delta);
+    }
+    return Math.max(target, current - delta);
+}
+
+function _ensureInvinciblePlaying() {
+    if (!_playbgm) return;
+    if (_bgmInvincible && !_bgmInvincible.stopped) return;
+    if (_invLoadingGen === _invGeneration) return;
+
+    const gen = _invGeneration;
+    _invLoadingGen = gen;
+
+    const ctx = _ensureAudioContext();
+    if (!ctx) return;
+
+    const startInv = (buf) => {
+        if (_invLoadingGen === gen) _invLoadingGen = -1;
+        if (!buf || gen !== _invGeneration || !_playbgm || _playInvincible <= 0) return;
+        const activeCtx = _ensureAudioContext();
+        if (!activeCtx) return;
+        if (_bgmInvincible && !_bgmInvincible.stopped) return;
+        const startTime = activeCtx.currentTime;
+        _bgmInvincible = _createStartedTrack(
+            activeCtx,
+            buf,
+            BGMUSIC_INVINCIBLE,
+            'invincible',
+            startTime,
+            0,
+            1,
+            BGM_FADE_RATE
+        );
+    };
+
+    const cached = _bgmDecodedBuffers.get(BGMUSIC_INVINCIBLE);
+    if (cached) {
+        startInv(cached);
+    } else {
+        _getDecodedBgm(BGMUSIC_INVINCIBLE).then(startInv);
+    }
+}
+
+function _startBgmTracksForGroup(tar, gen) {
+    const tracks = BGM_GROUPS[tar];
+    if (!tracks || tracks.length === 0) return;
+
+    const ctx = _ensureAudioContext();
+    if (!ctx) {
+        _pendingBgmAction = {
+            gen,
+            run: () => _startBgmTracksForGroup(tar, gen)
+        };
+        return;
+    }
+
+    _bgmLoadingGroup = tar;
+    _bgmLoadingGen = gen;
+
+    const startDecoded = (buffers) => {
+        if (_bgmLoadingGen === gen) {
+            _bgmLoadingGroup = -1;
+            _bgmLoadingGen = -1;
+        }
+        if (gen !== _bgmGeneration || !_playbgm) {
+            return;
+        }
+        const activeCtx = _ensureAudioContext();
+        if (!activeCtx) return;
+
+        // Retire any lingering active pair before attaching the newly decoded pair
+        _retireBgmPair();
+
+        const buf1 = buffers[0] || null;
+        const buf2 = buffers.length >= 2 ? (buffers[1] || null) : null;
+
+        // Exact same currentTime guarantees 0.00ms sample-accurate Day/Night sync
+        const startTime = activeCtx.currentTime;
+        const effTar1 = _muteMusicCt > 0 || _playInvincible > 0 ? 0 : _bgm1GainTar;
+        const effTar2 = _muteMusicCt > 0 || _playInvincible > 0 ? 0 : _bgm2GainTar;
+
+        if (buf1) {
+            _bgm1 = _createStartedTrack(
+                activeCtx,
+                buf1,
+                tracks[0],
+                'bgm1',
+                startTime,
+                0,
+                effTar1,
+                _bgm1FadeRate
+            );
+        }
+        if (buf2) {
+            _bgm2 = _createStartedTrack(
+                activeCtx,
+                buf2,
+                tracks[1],
+                'bgm2',
+                startTime,
+                0,
+                effTar2,
+                _bgm2FadeRate
+            );
+        }
+    };
+
+    const allCached = tracks.every((f) => _bgmDecodedBuffers.has(f));
+    if (allCached) {
+        startDecoded(tracks.map((f) => _bgmDecodedBuffers.get(f)));
+    } else {
+        Promise.all(tracks.map((f) => _getDecodedBgm(f))).then(startDecoded);
+    }
+}
+
+function _startBgmTrackForFile(file, gen) {
+    if (!file) return;
+
+    const ctx = _ensureAudioContext();
+    if (!ctx) {
+        _pendingBgmAction = {
+            gen,
+            run: () => _startBgmTrackForFile(file, gen)
+        };
+        return;
+    }
+
+    _bgmLoadingGroup = -1;
+    _bgmLoadingGen = gen;
+
+    const startDecoded = (buf) => {
+        if (_bgmLoadingGen === gen) {
+            _bgmLoadingGen = -1;
+        }
+        if (gen !== _bgmGeneration || !_playbgm || !buf) {
+            return;
+        }
+        const activeCtx = _ensureAudioContext();
+        if (!activeCtx) return;
+
+        _retireBgmPair();
+
+        const startTime = activeCtx.currentTime;
+        const effTar1 = _muteMusicCt > 0 ? 0 : 1;
+        _bgm1 = _createStartedTrack(
+            activeCtx,
+            buf,
+            file,
+            'bgm1',
+            startTime,
+            0,
+            effTar1,
+            BGM_FADE_RATE
+        );
+        _bgm2 = null;
+    };
+
+    const cached = _bgmDecodedBuffers.get(file);
+    if (cached) {
+        startDecoded(cached);
+    } else {
+        _getDecodedBgm(file).then(startDecoded);
+    }
+}
+
 export class AudioManager {
     static set_bg_time_getter(fn) {
         _bgTimeGetter = fn;
     }
 
+    static set_paused(paused) {
+        _paused = Boolean(paused);
+    }
+
+    static is_paused() {
+        return _paused;
+    }
+
     static async begin_load(onProgress = null) {
         _attachUnlockListeners();
+        _attachVisibilityListeners();
         _ensureAudioContext();
 
         const total = ALL_SFX.length;
@@ -374,7 +767,7 @@ export class AudioManager {
             while (cursor < total) {
                 const idx = cursor++;
                 const file = ALL_SFX[idx];
-                await _fetchSfxRaw(file);
+                await _fetchRawBuffer(_sfxRawBuffers, SFX_BASE_PATH, file);
                 if (_audioCtx) {
                     await _getDecodedSfx(file);
                 }
@@ -391,57 +784,68 @@ export class AudioManager {
         }
         await Promise.all(workers);
 
-        if (!_bgmInvincible) {
-            _bgmInvincible = _createMusicElement(BGMUSIC_INVINCIBLE);
-        }
+        // Non-blocking warm-cache of small invincible track (193 KB) so shield/rocket starts instantly
+        _getDecodedBgm(BGMUSIC_INVINCIBLE).catch(() => {});
     }
 
     static schedule_update() {
         _attachUnlockListeners();
+        _attachVisibilityListeners();
         if (_updateScheduled) return;
         _updateScheduled = true;
 
         try {
             const dir = CCDirector.sharedDirector();
-            if (dir && dir.scheduler && typeof dir.scheduler.schedule === 'function') {
-                dir.scheduler.schedule((dt) => AudioManager.update(dt), AudioManager, 0.2, false);
-                return;
-            }
             if (dir && typeof dir.addUpdateCallback === 'function') {
                 dir.addUpdateCallback((dt) => AudioManager.update(dt));
                 return;
             }
-        } catch (_) {
-            // Fall through to interval timer
-        }
+        } catch (_) {}
 
-        if (typeof window !== 'undefined' && !_fallbackTimer) {
-            _fallbackTimer = window.setInterval(() => {
-                AudioManager.update(0.2);
-            }, 200);
+        // Clean requestAnimationFrame fallback if CCDirector is unavailable
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function' && !_rafFallbackId) {
+            _rafLastTime = performance.now();
+            const tick = (now) => {
+                _rafFallbackId = window.requestAnimationFrame(tick);
+                const dt = Math.min(Math.max((now - _rafLastTime) / 1000, 0), 0.05);
+                _rafLastTime = now;
+                AudioManager.update(dt);
+            };
+            _rafFallbackId = window.requestAnimationFrame(tick);
         }
     }
 
     static set_play_bgm(t) {
-        _playbgm = Boolean(t);
+        const next = Boolean(t);
+        if (_playbgm === next) {
+            if (!_playbgm) {
+                AudioManager.stop_bgm();
+            }
+            return;
+        }
+        _playbgm = next;
         if (!_playbgm) {
             AudioManager.stop_bgm();
         } else if (_curgroup !== -1) {
             const grp = _curgroup;
-            _curgroup = -1;
             AudioManager.playbgm_imm(grp);
         }
     }
 
     static stop_bgm() {
-        _safeStopAudio(_bgm1);
-        _safeStopAudio(_bgm2);
-        _safeStopAudio(_bgmInvincible);
+        _bgmGeneration++;
+        _invGeneration++;
+        _bgmLoadingGroup = -1;
+        _bgmLoadingGen = -1;
+        _invLoadingGen = -1;
+        _pendingBgmAction = null;
+        _retireAllActive();
     }
 
     static bgm_stop() {
+        AudioManager.todos_remove_all();
         _curgroup = -1;
-        _pendingBgmAction = null;
+        _muteMusicCt = 0;
         _playInvincible = 0;
         AudioManager.stop_bgm();
     }
@@ -464,121 +868,129 @@ export class AudioManager {
 
     static playbgm_imm(tar) {
         _attachUnlockListeners();
+        _attachVisibilityListeners();
+        if (!_updateScheduled) AudioManager.schedule_update();
+
         AudioManager.todos_remove_all();
-        _curgroup = tar;
-
-        if (!_playbgm) {
-            AudioManager.stop_bgm();
-            return;
-        }
-
-        _safeStopAudio(_bgm1);
-        _safeStopAudio(_bgm2);
-
-        _bgm1GainTar = 1;
-        _bgm2GainTar = 0;
-
-        if (_playInvincible <= 0) {
-            _bgm1Gain = _bgm1GainTar;
-            _bgm2Gain = _bgm2GainTar;
-        } else {
-            _bgm1Gain = 0;
-            _bgm2Gain = 0;
-        }
+        _muteMusicCt = 0;
 
         const tracks = BGM_GROUPS[tar];
-        if (!tracks || tracks.length === 0) {
-            _bgm1 = null;
-            _bgm2 = null;
+
+        // Same-group guard: if already playing or loading this group, do not destroy/restart from 0
+        const hasActiveTrack = Boolean(_bgm1 && !_bgm1.stopped);
+        const isLoadingSame = _bgmLoadingGroup === tar && _bgmLoadingGen === _bgmGeneration;
+        if (_playbgm && _curgroup === tar && (hasActiveTrack || isLoadingSame)) {
+            _bgm1FadeRate = BGM_FADE_RATE;
+            _bgm2FadeRate = BGM_FADE_RATE;
+            if (_playInvincible > 0) {
+                _playInvincible = 0;
+                _invGeneration++;
+                _invLoadingGen = -1;
+                _retireInvincible();
+            }
             return;
         }
 
-        _bgm1 = _createMusicElement(tracks[0]);
-        _bgm2 = tracks.length >= 2 ? _createMusicElement(tracks[1]) : null;
+        _curgroup = tar;
+        _playInvincible = 0;
+        _invGeneration++;
+        _invLoadingGen = -1;
+        _bgmGeneration++;
+        _bgmLoadingGroup = -1;
+        _bgmLoadingGen = -1;
+        _pendingBgmAction = null;
 
-        _safeSetVolume(_bgm1, _bgm1Gain);
-        _safeSetVolume(_bgm2, _bgm2Gain);
+        _retireAllActive();
 
-        const startTracks = () => {
-            if (!_playbgm) return;
-            _safeSetVolume(_bgm1, _bgm1Gain);
-            _safeSetVolume(_bgm2, _bgm2Gain);
-            if (_bgm1) _safePlayAudio(_bgm1);
-            if (_bgm2) _safePlayAudio(_bgm2);
-        };
-
-        if (_unlocked) {
-            startTracks();
-        } else {
-            _pendingBgmAction = startTracks;
-            startTracks();
+        if (!_playbgm) {
+            return;
         }
+
+        if (!tracks || tracks.length === 0) {
+            return;
+        }
+
+        // Query BGTimeManager immediately for dual-track World 1/2/3 groups (Night-start fix)
+        const startNight = tracks.length >= 2 && _isNightTime();
+        if (startNight) {
+            _bgm1GainTar = 0;
+            _bgm2GainTar = 1;
+        } else {
+            _bgm1GainTar = 1;
+            _bgm2GainTar = 0;
+        }
+        _bgm1FadeRate = BGM_FADE_RATE;
+        _bgm2FadeRate = BGM_FADE_RATE;
+
+        _startBgmTracksForGroup(tar, _bgmGeneration);
     }
 
     static playbgm_file(file) {
         _attachUnlockListeners();
+        _attachVisibilityListeners();
+        if (!_updateScheduled) AudioManager.schedule_update();
+
         AudioManager.todos_remove_all();
         _curgroup = -1;
+        _muteMusicCt = 0;
+        _playInvincible = 0;
+        _invGeneration++;
+        _invLoadingGen = -1;
+        _bgmGeneration++;
+        _bgmLoadingGroup = -1;
+        _bgmLoadingGen = -1;
+        _pendingBgmAction = null;
 
-        if (!_playbgm) {
-            AudioManager.stop_bgm();
+        _retireAllActive();
+
+        if (!_playbgm || !file) {
             return;
         }
 
-        _safeStopAudio(_bgm1);
-        _safeStopAudio(_bgm2);
-        _safeStopAudio(_bgmInvincible);
-
         _bgm1GainTar = 1;
         _bgm2GainTar = 0;
-        _bgm1Gain = 1;
-        _bgm2Gain = 0;
-        _playInvincible = 0;
+        _bgm1FadeRate = BGM_FADE_RATE;
+        _bgm2FadeRate = BGM_FADE_RATE;
 
-        _bgm1 = _createMusicElement(file);
-        _bgm2 = null;
-        _safeSetVolume(_bgm1, 1);
-
-        const startFile = () => {
-            if (!_playbgm) return;
-            if (_bgm1) _safePlayAudio(_bgm1);
-        };
-
-        if (_unlocked) {
-            startFile();
-        } else {
-            _pendingBgmAction = startFile;
-            startFile();
-        }
+        _startBgmTrackForFile(file, _bgmGeneration);
     }
 
     static transition_mode1() {
         const val = BGM_GROUPS[_curgroup];
         if (val && val.length >= 1) {
-            _bgm1GainTar = 1;
-            _bgm2GainTar = 0;
+            if (_bgm1GainTar !== 1 || _bgm2GainTar !== 0) {
+                _bgm1GainTar = 1;
+                _bgm2GainTar = 0;
+                _bgm1FadeRate = DAY_NIGHT_FADE_RATE;
+                _bgm2FadeRate = DAY_NIGHT_FADE_RATE;
+            }
         }
     }
 
     static transition_mode2() {
         const val = BGM_GROUPS[_curgroup];
         if (val && val.length >= 2) {
-            _bgm1GainTar = 0;
-            _bgm2GainTar = 1;
+            if (_bgm1GainTar !== 0 || _bgm2GainTar !== 1) {
+                _bgm1GainTar = 0;
+                _bgm2GainTar = 1;
+                _bgm1FadeRate = DAY_NIGHT_FADE_RATE;
+                _bgm2FadeRate = DAY_NIGHT_FADE_RATE;
+            }
         }
     }
 
     static playsfx(tar) {
         if (!_playsfx || !tar) return;
         _attachUnlockListeners();
+        _attachVisibilityListeners();
         const decoded = _sfxDecodedBuffers.get(tar);
         if (decoded) {
-            _playDecodedBuffer(tar, decoded);
+            _playDecodedSfxBuffer(tar, decoded);
             return;
         }
         _getDecodedSfx(tar).then((buf) => {
             if (buf && _playsfx) {
-                _playDecodedBuffer(tar, buf);
+                _playDecodedSfxBuffer(tar, buf);
             }
         });
     }
@@ -597,38 +1009,38 @@ export class AudioManager {
     }
 
     static mute_music_for(ct) {
-        _muteMusicCt = ct;
-        _stoBgm1Gain = _bgm1Gain;
-        _stoBgm2Gain = _bgm2Gain;
+        if (!Number.isFinite(ct) || ct <= 0) return;
+        if (!_updateScheduled) AudioManager.schedule_update();
+        // Extend duck duration without clobbering _bgm1GainTar / _bgm2GainTar
+        _muteMusicCt = Math.max(_muteMusicCt, ct);
+        _bgm1FadeRate = BGM_FADE_RATE;
+        _bgm2FadeRate = BGM_FADE_RATE;
     }
 
     static play_invincible_for(t) {
         if (!_playbgm) return;
-        const prev = _playInvincible;
-        _playInvincible = t;
-        _invStartBgm1Gain = _bgm1Gain;
-        _invStartBgm2Gain = _bgm2Gain;
-        if (prev <= 0) {
-            _bgm1Gain = 0;
-            _bgm2Gain = 0;
-            _safeSetVolume(_bgm1, 0);
-            _safeSetVolume(_bgm2, 0);
-            if (!_bgmInvincible) {
-                _bgmInvincible = _createMusicElement(BGMUSIC_INVINCIBLE);
-            }
-            _safeSetVolume(_bgmInvincible, 1);
-            _safePlayAudio(_bgmInvincible);
-        }
+        if (!Number.isFinite(t) || t <= 0) return;
+        if (!_updateScheduled) AudioManager.schedule_update();
+
+        // Extend/refresh invincible timer without clobbering _bgm1GainTar / _bgm2GainTar
+        _playInvincible = Math.max(_playInvincible, t);
+        _bgm1FadeRate = BGM_FADE_RATE;
+        _bgm2FadeRate = BGM_FADE_RATE;
+        _ensureInvinciblePlaying();
     }
 
-    static update(dt = 0.2) {
-        // Process queued SFX completion callbacks smoothly on every frame/tick
+    static update(dt = 1 / 60) {
+        if (_hidden) return;
+        const safeDt = Math.min(Math.max(Number.isFinite(dt) ? dt : 1 / 60, 0), 0.1);
+        if (safeDt <= 0) return;
+
+        // 1. Process queued SFX completion callbacks smoothly every frame
         if (_queuedCallbacks.length > 0) {
             const toRun = [];
             const remaining = [];
             for (let i = 0; i < _queuedCallbacks.length; i++) {
                 const item = _queuedCallbacks[i];
-                item.remaining -= dt;
+                item.remaining -= safeDt;
                 if (item.remaining <= 0) {
                     toRun.push(item.callback);
                 } else {
@@ -641,73 +1053,81 @@ export class AudioManager {
             }
         }
 
-        // Original AudioManager steps gain / counters at 0.2s ticks
-        _updateAccum += dt;
-        if (_updateAccum < 0.19) return;
-        const steps = Math.min(5, Math.floor(_updateAccum / 0.2));
-        _updateAccum -= steps * 0.2;
-
-        for (let s = 0; s < steps; s++) {
-            AudioManager._stepTick();
-        }
-    }
-
-    static _stepTick() {
-        // Keep dual-track day/night BGM synchronized
-        if (_bgm1 && _bgm2 && !_bgm1.paused && !_bgm2.paused) {
-            try {
-                if (
-                    Number.isFinite(_bgm1.currentTime) &&
-                    Number.isFinite(_bgm2.currentTime) &&
-                    Math.abs(_bgm2.currentTime - _bgm1.currentTime) > 0.12
-                ) {
-                    _bgm2.currentTime = _bgm1.currentTime;
-                }
-            } catch (_) {}
-        }
-
+        // 2. Advance mute & invincible timers continuously (in 0.2s tick units)
         if (_muteMusicCt > 0) {
-            _muteMusicCt--;
-            if (_muteMusicCt > 0) {
-                _bgm1Gain = 0;
-                _bgm2Gain = 0;
-            } else {
-                _bgm1Gain = _stoBgm1Gain;
-                _bgm2Gain = _stoBgm2Gain;
+            _muteMusicCt = Math.max(0, _muteMusicCt - safeDt / TICK_UNIT_SEC);
+            if (_muteMusicCt <= 0) {
+                _bgm1FadeRate = BGM_FADE_RATE;
+                _bgm2FadeRate = BGM_FADE_RATE;
             }
-            _safeSetVolume(_bgm1, _playbgm ? _bgm1Gain : 0);
-            _safeSetVolume(_bgm2, _playbgm ? _bgm2Gain : 0);
         }
 
-        if (_playInvincible > 0) {
-            _playInvincible--;
+        // Pause invincible countdown while gameplay is paused
+        if (_playInvincible > 0 && !_paused) {
+            _playInvincible = Math.max(0, _playInvincible - safeDt / TICK_UNIT_SEC);
             if (_playInvincible <= 0) {
-                _safeStopAudio(_bgmInvincible);
-                _bgm1Gain = _invStartBgm1Gain;
-                _bgm2Gain = _invStartBgm2Gain;
-                _safeSetVolume(_bgm1, _playbgm ? _bgm1Gain : 0);
-                _safeSetVolume(_bgm2, _playbgm ? _bgm2Gain : 0);
-            } else {
-                return;
+                _bgm1FadeRate = BGM_FADE_RATE;
+                _bgm2FadeRate = BGM_FADE_RATE;
             }
         }
 
-        if (Math.abs(_bgm1Gain - _bgm1GainTar) >= 0.01) {
-            const sign = SIG(_bgm1GainTar - _bgm1Gain);
-            _bgm1Gain = clampf(_bgm1Gain + sign * 0.1, 0, 1);
-        } else {
-            _bgm1Gain = _bgm1GainTar;
+        // 3. Compute effective target gains without clobbering underlying Day/Night targets
+        let effBgm1Tar = _bgm1GainTar;
+        let effBgm2Tar = _bgm2GainTar;
+        let effInvTar = 0;
+
+        if (!_playbgm) {
+            effBgm1Tar = 0;
+            effBgm2Tar = 0;
+            effInvTar = 0;
+        } else if (_muteMusicCt > 0) {
+            effBgm1Tar = 0;
+            effBgm2Tar = 0;
+            effInvTar = 0;
+        } else if (_playInvincible > 0) {
+            effBgm1Tar = 0;
+            effBgm2Tar = 0;
+            effInvTar = 1;
         }
 
-        if (Math.abs(_bgm2Gain - _bgm2GainTar) >= 0.01) {
-            const sign = SIG(_bgm2GainTar - _bgm2Gain);
-            _bgm2Gain = clampf(_bgm2Gain + sign * 0.1, 0, 1);
-        } else {
-            _bgm2Gain = _bgm2GainTar;
+        // 4. Smoothly step active BGM tracks
+        if (_bgm1 && !_bgm1.stopped) {
+            _bgm1.targetGain = effBgm1Tar;
+            const nextGain = _stepGainToward(_bgm1.gain, effBgm1Tar, _bgm1FadeRate, safeDt);
+            _applyTrackGain(_bgm1, nextGain);
         }
 
-        _safeSetVolume(_bgm1, _playbgm ? _bgm1Gain : 0);
-        _safeSetVolume(_bgm2, _playbgm ? _bgm2Gain : 0);
+        if (_bgm2 && !_bgm2.stopped) {
+            _bgm2.targetGain = effBgm2Tar;
+            const nextGain = _stepGainToward(_bgm2.gain, effBgm2Tar, _bgm2FadeRate, safeDt);
+            _applyTrackGain(_bgm2, nextGain);
+        }
+
+        if (_bgmInvincible && !_bgmInvincible.stopped) {
+            _bgmInvincible.targetGain = effInvTar;
+            const nextGain = _stepGainToward(_bgmInvincible.gain, effInvTar, BGM_FADE_RATE, safeDt);
+            _applyTrackGain(_bgmInvincible, nextGain);
+            if (effInvTar <= 0 && _playInvincible <= 0 && _bgmInvincible.gain <= SILENT_EPSILON) {
+                const done = _bgmInvincible;
+                _bgmInvincible = null;
+                _stopAndDisconnectTrack(done);
+            }
+        }
+
+        // 5. Smoothly fade out retiring tracks and stop/disconnect immediately at <= 0.001
+        for (let i = _fadingOutTracks.length - 1; i >= 0; i--) {
+            const tr = _fadingOutTracks[i];
+            if (!tr || tr.stopped) {
+                _fadingOutTracks.splice(i, 1);
+                continue;
+            }
+            const nextGain = _stepGainToward(tr.gain, 0, tr.fadeRate || BGM_FADE_RATE, safeDt);
+            _applyTrackGain(tr, nextGain);
+            if (tr.gain <= SILENT_EPSILON) {
+                _stopAndDisconnectTrack(tr);
+                _fadingOutTracks.splice(i, 1);
+            }
+        }
     }
 
     static play_jingle() {
@@ -719,16 +1139,65 @@ export class AudioManager {
     }
 
     static sto_prev_group() {
-        _prevgroup = AudioManager.get_cur_group();
+        const cur = AudioManager.get_cur_group();
+        if (cur !== -1) {
+            _prevgroup = cur;
+        }
     }
 
     static play_prev_group() {
+        if (_prevgroup === -1) return;
         AudioManager.playbgm_imm(_prevgroup);
-        if (_bgTimeGetter) {
-            const t = _bgTimeGetter();
-            if (t === BG_MODE_NIGHT || t === BG_MODE_DAY_TO_NIGHT) {
-                AudioManager.transition_mode2();
+        if (_isNightTime()) {
+            AudioManager.transition_mode2();
+        }
+    }
+
+    static getDebugAudioState() {
+        const activeTracks = [];
+        const pushTrack = (tr) => {
+            if (!tr || tr.stopped) return;
+            const liveGain =
+                tr.gainNode && Number.isFinite(tr.gainNode.gain.value)
+                    ? tr.gainNode.gain.value
+                    : tr.gain;
+            activeTracks.push({
+                url: tr.url,
+                role: tr.role,
+                gain: Math.round(liveGain * 10000) / 10000,
+                targetGain: Math.round(tr.targetGain * 10000) / 10000,
+                playing: Boolean(tr.playing && !tr.stopped)
+            });
+        };
+
+        pushTrack(_bgm1);
+        pushTrack(_bgm2);
+        pushTrack(_bgmInvincible);
+        for (let i = 0; i < _fadingOutTracks.length; i++) {
+            pushTrack(_fadingOutTracks[i]);
+        }
+
+        let audibleCount = 0;
+        for (let i = 0; i < activeTracks.length; i++) {
+            if (activeTracks[i].playing && activeTracks[i].gain > SILENT_EPSILON) {
+                audibleCount++;
             }
         }
+
+        return {
+            activeTracks,
+            audibleCount,
+            curGroup: _curgroup,
+            prevGroup: _prevgroup,
+            playBgm: _playbgm,
+            playSfx: _playsfx,
+            muteMusicCt: Math.round(_muteMusicCt * 1000) / 1000,
+            playInvincible: Math.round(_playInvincible * 1000) / 1000,
+            paused: _paused,
+            hidden: _hidden,
+            ctxState: _audioCtx ? _audioCtx.state : 'uninitialized',
+            cachedBgmCount: _bgmDecodedBuffers.size,
+            fadingOutCount: _fadingOutTracks.length
+        };
     }
 }

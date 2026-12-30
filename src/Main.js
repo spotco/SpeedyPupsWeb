@@ -402,6 +402,12 @@ const GAME_DEBUG = {
     resetSave() {
         DataStore.reset_all();
     },
+
+    getAudioState() {
+        return AudioManager.getDebugAudioState();
+    },
+
+    AudioManager,
 };
 
 function _boot() {

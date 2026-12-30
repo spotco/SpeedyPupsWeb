@@ -86,6 +86,7 @@ export class CCDirector {
     this._activePointerPos = new Map();  // pointerId -> { x, y }
     this._keyHandlers = new Set();
     this._audioUnlockCallbacks = new Set();
+    this._updateCallbacks = new Set();
     this._audioUnlocked = false;
     this._inputBound = false;
   }
@@ -242,11 +243,27 @@ export class CCDirector {
     this.scheduler.update(dt);
     this.actionManager.update(dt);
 
+    if (this._updateCallbacks.size > 0) {
+      for (const fn of this._updateCallbacks) {
+        try { fn(dt); } catch (err) { console.warn('CCDirector update callback error:', err); }
+      }
+    }
+
     this.renderer.beginFrame(0, 0, 0, 1);
     if (this.runningScene) {
       this.runningScene.visit(this.renderer, _identityMatrix);
     }
     this.renderer.endFrame();
+  }
+
+  addUpdateCallback(fn) {
+    if (typeof fn === 'function') {
+      this._updateCallbacks.add(fn);
+    }
+  }
+
+  removeUpdateCallback(fn) {
+    this._updateCallbacks.delete(fn);
   }
 
   // --- AudioContext unlock on first user gesture ---

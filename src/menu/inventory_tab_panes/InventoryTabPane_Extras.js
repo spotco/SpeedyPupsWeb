@@ -13,6 +13,7 @@ import { Resource, TEX_NMENU_ITEMS, TEX_NMENU_LEVELSELOBJ } from '../../util/Res
 import { FileCache } from '../../util/FileCache.js';
 import {
     AudioManager,
+    BGM_GROUP_MENU,
     SFX_MENU_UP,
     SFX_MENU_DOWN,
     SFX_FANFARE_WIN,
@@ -458,10 +459,14 @@ export class InventoryTabPane_Extras extends InventoryTabPane {
     }
 
     set_pane_open(t) {
+        const wasVisible = this.visible;
         if (t && this.cur_mode !== ExtrasPaneMode_NONE) {
             this.update_list();
         }
         this.setVisible(t);
+        if (!t && wasVisible && AudioManager.get_cur_group() === -1 && AudioManager.get_play_bgm()) {
+            AudioManager.playbgm_imm(BGM_GROUP_MENU);
+        }
     }
 
     dealloc() {

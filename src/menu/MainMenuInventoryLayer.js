@@ -9,7 +9,7 @@ import {
 import { Common } from '../util/Common.js';
 import { Resource, TEX_NMENU_ITEMS } from '../util/Resource.js';
 import { FileCache } from '../util/FileCache.js';
-import { AudioManager, SFX_MENU_UP, SFX_MENU_DOWN } from '../util/AudioManager.js';
+import { AudioManager, BGM_GROUP_MENU, SFX_MENU_UP, SFX_MENU_DOWN } from '../util/AudioManager.js';
 import {
     GEventDispatcher,
     GEvent,
@@ -263,7 +263,11 @@ export class MainMenuInventoryLayer extends CCLayer {
         } else if (e.type === GEventType_MENU_TICK) {
             this.update();
         } else if (e.type === GEVentType_MENU_CLOSE_INVENTORY) {
+            const wasOpen = this.window_open();
             this.inventory_window.setVisible(false);
+            if (wasOpen && AudioManager.get_cur_group() === -1 && AudioManager.get_play_bgm()) {
+                AudioManager.playbgm_imm(BGM_GROUP_MENU);
+            }
         }
     }
 

@@ -254,7 +254,7 @@ export class UILayer extends CCLayer {
       const anim = this.ingame_ui_anims[idx];
       anim.update();
       if (anim.ct <= 0) {
-        this.ingameuianimholder.removeChild(anim, true);
+        anim.removeFromParentAndCleanup(true);
         toremove.push(anim);
         anim.repool();
       }
@@ -318,14 +318,14 @@ export class UILayer extends CCLayer {
       this.game_engine_layer.get_challenge() != null
     ) {
       const ua = ChallengeInfoTitleCardAnimation.cons_g(this.game_engine_layer);
-      this.addChild(ua);
+      this.ingameuianimholder.addChild(ua);
       this.ingame_ui_anims.push(ua);
     }
   }
 
   start_freeruninfocard_anim() {
     const ua = FreerunInfoTitleCardAnimation.cons_g(this.game_engine_layer);
-    this.addChild(ua);
+    this.ingameuianimholder.addChild(ua);
     this.ingame_ui_anims.push(ua);
   }
 
@@ -488,9 +488,7 @@ export class UILayer extends CCLayer {
     GEventDispatcher.remove_listener(this);
     for (let i = 0; i < this.ingame_ui_anims.length; i++) {
       const anim = this.ingame_ui_anims[i];
-      if (this.ingameuianimholder) {
-        this.ingameuianimholder.removeChild(anim, true);
-      }
+      anim.removeFromParentAndCleanup(true);
       anim.repool();
     }
     this.ingame_ui_anims.length = 0;
